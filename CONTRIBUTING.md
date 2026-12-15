@@ -2,6 +2,7 @@
 
 1. Keep diffs minimal and focused on one clear goal.
 2. Preserve strict C11 portability (`-Werror` on Linux/macOS, `/W4 /WX` on Windows) and freestanding zero-dependency Mojo in `src/ui/`.
-3. Verify `pixi run test` and `pixi run dist` pass cleanly before opening a PR.
+3. Keep all documentation (`README.md`, `docs/ARCHITECTURE.md`, `AGENTS.md`, `CONTRIBUTING.md`) synchronized in the same PR whenever APIs, modules, shaders, or gates change.
+4. Verify `pixi run test` and `pixi run dist` pass cleanly before opening a PR.
 
 Dual-licensed under `MIT OR Apache-2.0` ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
