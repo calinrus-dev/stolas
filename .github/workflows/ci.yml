@@ -39,6 +39,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: ilammy/msvc-dev-cmd@v1
       - name: Run Hygiene Gate
         run: python3 scripts/check_hygiene.py
       - name: Compile Win64 PAL & Run TLSF/ABI Tests (MSVC /W4 /WX)
