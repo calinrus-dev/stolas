@@ -1,0 +1,12 @@
+build/
+dist/
+.pixi/
+__pycache__/
+*.pyc
+*.o
+*.obj
+*.a
+*.so
+*.dll
+*.spv
+.DS_Store

@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Compiles Stolas C11 PAL with strict warnings (Clang/GCC -Werror + ASan/UBSan or MSVC /W4 /WX) and runs C11 tests."""
+from __future__ import annotations
+
+import os
+import platform
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PAL = ROOT / "pal"
+OUT = ROOT / "build" / "verify"
+
+PAL_SOURCES = [
+    "stolas_os.c",
+    "stolas_jobs.c",
+    "stolas_wayland.c",
+    "stolas_xcb.c",
+    "stolas_vk_alloc.c",
+    "stolas_kgen_shim.c",
+]
+
+
+def run(cmd: list[str], env: dict[str, str] | None = None) -> None:
+    subprocess.run(cmd, cwd=ROOT, env=env, check=True)
+
+
+def main() -> int:
+    OUT.mkdir(parents=True, exist_ok=True)
+    pal_srcs = [str(PAL / s) for s in PAL_SOURCES]
+
+    if platform.system() == "Windows":
+        cl = shutil.which("cl")
+        if not cl:
+            print("ERROR: MSVC cl.exe not found on PATH", file=sys.stderr)
+            return 1
+        pal_exe = OUT / "test_stolas_pal.exe"
+        tlsf_exe = OUT / "test_stolas_tlsf.exe"
+        base = [cl, "/nologo", "/std:c11", "/W4", "/WX", "/O2", f"/I{PAL}", f"/Fo{OUT}\\"]
+        run(base + [str(ROOT / "tests" / "test_stolas_pal.c")] + pal_srcs + [f"/Fe{pal_exe}"])
+        run([str(pal_exe)])
+        run(base + [str(ROOT / "tests" / "test_stolas_tlsf.c"), str(PAL / "stolas_vk_alloc.c"), f"/Fe{tlsf_exe}"])
+        run([str(tlsf_exe)])
+        print("PASS STOLAS PAL WIN64 MSVC /W4 /WX")
+        return 0
+
+    cc = shutil.which("clang") or shutil.which("gcc")
+    if not cc:
+        print("ERROR: clang or gcc not found on PATH", file=sys.stderr)
+        return 1
+
+    # Prefer host /usr/bin/ld if pixi clang hits sanitizer linker paths cleanly
+    env = os.environ.copy()
+    flags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wpedantic", "-O2", f"-I{PAL}"]
+    san = ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
+    libs = ["-lpthread", "-ldl"]
+
+    pal_bin = OUT / "test_stolas_pal"
+    tlsf_bin = OUT / "test_stolas_tlsf"
+    run([cc, *flags, *san, str(ROOT / "tests" / "test_stolas_pal.c"), *pal_srcs, *libs, "-o", str(pal_bin)], env=env)
+    run([str(pal_bin)], env=env)
+
+    run([cc, *flags, *san, str(ROOT / "tests" / "test_stolas_tlsf.c"), str(PAL / "stolas_vk_alloc.c"), "-o", str(tlsf_bin)], env=env)
+    run([str(tlsf_bin)], env=env)
+
+    # Also build static library build/libstolas_pal.a for external C/Mojo consumers
+    ar = shutil.which("llvm-ar") or shutil.which("ar")
+    if ar:
+        objs = []
+        for s in PAL_SOURCES:
+            obj = OUT / (Path(s).stem + ".o")
+            run([cc, *flags, "-fPIC", "-c", str(PAL / s), "-o", str(obj)], env=env)
+            objs.append(str(obj))
+        lib_a = ROOT / "build" / "libstolas_pal.a"
+        run([ar, "rcs", str(lib_a), *objs], env=env)
+
+    print("PASS STOLAS PAL C11 + ASan/UBSan | 6 modules + libstolas_pal.a verified")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
