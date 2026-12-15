@@ -34,6 +34,42 @@ void* memset(void* dst, int c, size_t n) {
     return dst;
 }
 
+/* Freestanding double/float trig shims (Cody-Waite range reduction + Taylor/Horner on [-pi/4, pi/4]) */
+static void stolas_sincos_f64(double x, double* out_s, double* out_c) {
+    if (x != x) { *out_s = x; *out_c = x; return; }
+    const double inv_half_pi = 0.63661977236758134308;
+    const double k_d = x * inv_half_pi + (x >= 0.0 ? 0.5 : -0.5);
+    const int64_t k = (int64_t)k_d;
+    const double kf = (double)k;
+    const double r = (x - kf * 1.57079632673412561417) - kf * 6.07710050650619224932e-11;
+    const double r2 = r * r;
+    const double s = r * (1.0 + r2 * (-1.66666666666666657415e-1
+        + r2 * (8.33333333333333321769e-3
+        + r2 * (-1.98412698412698412698e-4
+        + r2 * (2.75573192239858925126e-6
+        + r2 * (-2.50521083854417202252e-8
+        + r2 * 1.60590438368216133405e-10))))));
+    const double c = 1.0 + r2 * (-0.5
+        + r2 * (4.16666666666666643537e-2
+        + r2 * (-1.38888888888888894193e-3
+        + r2 * (2.48015873015873015873e-5
+        + r2 * (-2.75573192239858883043e-7
+        + r2 * (2.08767569878680998635e-9
+        - r2 * 1.14707455977297245364e-11))))));
+    const uint32_t q = (uint32_t)(k & 3);
+    if (q == 0u)      { *out_s =  s; *out_c =  c; }
+    else if (q == 1u) { *out_s =  c; *out_c = -s; }
+    else if (q == 2u) { *out_s = -s; *out_c = -c; }
+    else              { *out_s = -c; *out_c =  s; }
+}
+
+double sin(double x)  { double s, c; stolas_sincos_f64(x, &s, &c); return s; }
+double cos(double x)  { double s, c; stolas_sincos_f64(x, &s, &c); return c; }
+void   sincos(double x, double* s, double* c) { stolas_sincos_f64(x, s, c); }
+float  sinf(float x)  { double s, c; stolas_sincos_f64((double)x, &s, &c); return (float)s; }
+float  cosf(float x)  { double s, c; stolas_sincos_f64((double)x, &s, &c); return (float)c; }
+void   sincosf(float x, float* s, float* c) { double sd, cd; stolas_sincos_f64((double)x, &sd, &cd); *s = (float)sd; *c = (float)cd; }
+
 /* Windows x64 ABI __chkstk: probes stack guard pages in 4 KiB steps without clobbering RAX/flags */
 __attribute__((naked)) void __chkstk(void) {
     __asm__ volatile(
