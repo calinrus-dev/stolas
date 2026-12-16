@@ -63,6 +63,9 @@ from ui.widgets import (
     ui_text_input, ui_tree_row, ui_tab_item, ui_tab_bar,
     ui_context_menu_item, ui_line_2d,
 )
+from ui.controls import (
+    ui_ease_towards, ui_progress_bar, ui_slider_f32,
+)
 from ui.color_picker import (
     UiColorPickerState, ui_color_picker, ui_segmented_3,
 )

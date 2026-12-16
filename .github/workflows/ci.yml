@@ -44,3 +44,13 @@ jobs:
         run: python3 scripts/check_hygiene.py
       - name: Compile Win64 PAL & Run TLSF/ABI Tests (MSVC /W4 /WX)
         run: python3 scripts/verify_pal.py
+
+  verify-pal-macos:
+    name: macOS Apple Silicon Cocoa + C11 PAL & ASan/UBSan Gates
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run Hygiene Gate
+        run: python3 scripts/check_hygiene.py
+      - name: Compile macOS Cocoa/C11 PAL & Run ASan/UBSan + TLSF Tests
+        run: python3 scripts/verify_pal.py

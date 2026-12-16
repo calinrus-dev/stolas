@@ -356,6 +356,16 @@ def ui_float_scrubber(
     var bd = ctx.theme.border_focus if (is_editing or ctx.input.active_id == id) else ctx.theme.border
     var bg = ctx.theme.bg_input if is_editing else (ctx.theme.bg_hover if hov else ctx.theme.bg_input)
     ui_panel(ctx, rect, bg, bd, ctx.theme.radius_sm, ctx.theme.border_px)
+    if not is_editing and max_val > min_val and (max_val - min_val) < 1e5:
+        var frac = min(max((value - min_val) / (max_val - min_val), Float32(0.0)), Float32(1.0))
+        var fill_w = (rect.w - 2.0) * frac
+        if fill_w > 1.0:
+            var fcol = accent_rgba if accent_rgba != 0 else ctx.theme.accent
+            var fa = UInt8(62) if (hov or ctx.input.active_id == id) else UInt8(38)
+            ui_push_prim(ctx, UIPrimitive.panel_clipped(
+                rect.x + 1.0, rect.y + 1.0, rect.x + 1.0 + fill_w, rect.y1() - 1.0,
+                cl.x, cl.y, cl.x1(), cl.y1(), rgba8_with_alpha(fcol, fa), 0, ctx.theme.radius_sm, 0,
+            ))
 
     var text_x = rect.x + ctx.theme.pad_xs
     if accent_rgba != 0:
