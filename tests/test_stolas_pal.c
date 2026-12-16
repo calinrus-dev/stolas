@@ -161,6 +161,24 @@ int main(void) {
     stolas_work_pool_dispatch(work_fn_recursive, &jctx, 64u, 16u, 4u);
     if (atomic_load(&jctx.sum) == 0ULL) { fprintf(stderr, "FAIL: recursive dispatch\n"); return 1; }
 
+    /* Regression gate: rapid alternating small/large active_bg_limit dispatches with
+       per-iteration stack context (catches stale-generation worker ABA on ARM64). */
+    const uint32_t req_pattern[6] = { 2u, 8u, 2u, 4u, 8u, 3u };
+    for (uint32_t iter = 0u; iter < 600u; ++iter) {
+        JobStressCtx sc;
+        atomic_init(&sc.sum, 0ULL);
+        atomic_init(&sc.worker_mask, 0u);
+        const uint32_t cnt = (iter % 2u == 0u) ? 32u : 1024u;
+        const uint32_t gr  = (iter % 2u == 0u) ? 16u : 16u;
+        const uint32_t req = req_pattern[iter % 6u];
+        stolas_work_pool_dispatch(work_fn_5arg, &sc, cnt, gr, req);
+        const uint64_t exp_s = ((uint64_t)cnt * (uint64_t)(cnt + 1u)) / 2ULL;
+        if (atomic_load(&sc.sum) != exp_s) {
+            fprintf(stderr, "FAIL: alternating barrier iter=%u req=%u\n", iter, req);
+            return 1;
+        }
+    }
+
 #if defined(__APPLE__)
     /* Verify macOS Cocoa symbols link cleanly without opening a GUI window on CI */
     stolas_macos_set_cursor(NULL, STOLAS_CURSOR_DEFAULT);
