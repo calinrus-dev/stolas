@@ -27,7 +27,7 @@ def main() -> int:
     fails = 0
     warns = 0
 
-    src_files = sorted(list((ROOT / "src").rglob("*.mojo")) + list((ROOT / "pal").glob("*.[ch]")))
+    src_files = sorted(list((ROOT / "src").rglob("*.mojo")) + list((ROOT / "pal").glob("*.[chm]")))
     for f in src_files:
         n = len(f.read_text(encoding="utf-8").splitlines())
         rel = f.relative_to(ROOT)
@@ -45,11 +45,14 @@ def main() -> int:
                 print(f"FAIL [freestanding]: {mf.relative_to(ROOT)}: {msg}", file=sys.stderr)
                 fails += 1
 
-    abi_h = ROOT / "pal" / "stolas_abi.h"
-    cleaned = strip_c_comments(abi_h.read_text(encoding="utf-8"))
-    if FORBIDDEN_ABI_TYPES.search(cleaned):
-        print("FAIL [abi]: pal/stolas_abi.h contains forbidden C type (bool/wchar_t/enum)", file=sys.stderr)
-        fails += 1
+    for hdr_name in ("stolas_abi.h", "stolas_macos.h"):
+        abi_h = ROOT / "pal" / hdr_name
+        if not abi_h.exists():
+            continue
+        cleaned = strip_c_comments(abi_h.read_text(encoding="utf-8"))
+        if FORBIDDEN_ABI_TYPES.search(cleaned):
+            print(f"FAIL [abi]: pal/{hdr_name} contains forbidden C type (bool/wchar_t/enum)", file=sys.stderr)
+            fails += 1
 
     md_files = [ROOT / "README.md", ROOT / "AGENTS.md", ROOT / "CONTRIBUTING.md"] + sorted((ROOT / "docs").glob("*.md"))
     link_re = re.compile(r"\[[^\]]+\]\(([^)]+)\)")

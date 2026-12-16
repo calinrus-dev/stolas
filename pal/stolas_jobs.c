@@ -1,4 +1,4 @@
-#if !defined(_WIN32) && !defined(__ANDROID__)
+#if !defined(_WIN32)
 
 #if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
   #define _DARWIN_C_SOURCE
@@ -363,4 +363,4 @@ void stolas_work_pool_dispatch(StolasWorkJobFn fn, void* ctx, uint32_t item_coun
     fn(0u, item_count, 0u, ctx);
 }
 
-#endif /* !_WIN32 && !__ANDROID__ */
+#endif /* !_WIN32 */

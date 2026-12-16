@@ -4,6 +4,9 @@
 #include "stolas_os.h"
 #include "stolas_wayland.h"
 #include "stolas_xcb.h"
+#if defined(__APPLE__)
+  #include "stolas_macos.h"
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -158,6 +161,11 @@ int main(void) {
     stolas_work_pool_dispatch(work_fn_recursive, &jctx, 64u, 16u, 4u);
     if (atomic_load(&jctx.sum) == 0ULL) { fprintf(stderr, "FAIL: recursive dispatch\n"); return 1; }
 
+#if defined(__APPLE__)
+    /* Verify macOS Cocoa symbols link cleanly without opening a GUI window on CI */
+    stolas_macos_set_cursor(NULL, STOLAS_CURSOR_DEFAULT);
+    stolas_macos_close(NULL);
+#endif
     const uint32_t thr = stolas_job_pool_thread_count();
     stolas_job_pool_shutdown();
     printf("PASS STOLAS_PAL | abi+keys+kgen+cow+dlpack+io+mpmc+dekker_jobs(threads=%u) OK\n", thr);

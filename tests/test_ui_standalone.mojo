@@ -25,7 +25,8 @@ from ui.ui import (
     ui_begin_col, ui_begin_row, ui_end_container, ui_next_rect,
     ui_scroll_begin, ui_scroll_end,
     ui_panel, ui_label, ui_button, ui_icon_button, ui_toggle_pill,
-    ui_splitter, ui_float_scrubber, ui_vec3_row, ui_checkbox,
+    ui_splitter, ui_float_scrubber, ui_slider_f32, ui_progress_bar, ui_ease_towards,
+    ui_vec3_row, ui_checkbox,
     ui_text_input, ui_tree_row, ui_tab_bar, ui_context_menu_item, ui_line_2d,
     verify_all_ui_layouts,
     ui_format_f32_into, ui_parse_f32_bytes,
@@ -614,6 +615,50 @@ def test_color_hex_hsv_picker_and_segmented() raises:
     _ = prims[0]
     _ = evs[0]
     _ = evs2[0]
+    _tracker_end(blk)
+
+
+def test_slider_progress_bar_and_ease_settle() raises:
+    var cur: Float32 = 0.0
+    var steps = 0
+    while ui_ease_towards(cur, 1.0, Float32(1.0 / 60.0), Float32(14.0)) and steps < 120:
+        steps += 1
+    assert_true(steps > 5 and steps < 60)
+    assert_almost_equal(cur, Float32(1.0), atol=1e-5)
+    assert_true(not ui_ease_towards(cur, 1.0, Float32(1.0 / 60.0), Float32(14.0)))
+
+    var blk = _tracker_begin()
+    var ctx = UiContext()
+    assert_equal(ui_ctx_init(ctx, _mock_alloc, 128), 0)
+    var prims = List[UIPrimitive](capacity=256)
+    for _ in range(256):
+        prims.append(UIPrimitive.panel(0, 0, 0, 0, 0, 0))
+    var pp = Pointer[UIPrimitive, MutUntrackedOrigin](unsafe_from_address=Int(prims.unsafe_ptr()))
+
+    var roughness: Float32 = 0.25
+    var sid = ui_id(String("roughness_slider"))
+    var srect = UiRect(10.0, 10.0, 240.0, 24.0)
+    # Click near 75% across the track (track starts after label ~81px, ends before val ~46px)
+    var ev1 = [UiInputEvent(UI_EVENT_POINTER_BTN, UI_BTN_LEFT, 165.0, 22.0)]
+    ui_begin_frame(ctx, 800.0, 600.0, 1.0, pp, 256, Pointer[UiInputEvent, ImmutAnyOrigin](unsafe_from_address=Int(ev1.unsafe_ptr())), 1, 0.1)
+    var sr1 = ui_slider_f32(ctx, sid, srect, String("Rough"), roughness, 0.0, 1.0)
+    ui_progress_bar(ctx, UiRect(10.0, 44.0, 200.0, 18.0), roughness, 0, String("Loading"))
+    var cnt1 = Int(ui_end_frame(ctx))
+    assert_true(sr1.changed and not sr1.committed)
+    assert_true(roughness > 0.55 and roughness < 0.90)
+    assert_true(cnt1 > 10)
+
+    var ev2 = [UiInputEvent(UI_EVENT_POINTER_BTN, UI_BTN_LEFT | UI_BTN_RELEASE_BIT, 165.0, 22.0)]
+    ui_begin_frame(ctx, 800.0, 600.0, 1.0, pp, 256, Pointer[UiInputEvent, ImmutAnyOrigin](unsafe_from_address=Int(ev2.unsafe_ptr())), 1, 0.12)
+    var sr2 = ui_slider_f32(ctx, sid, srect, String("Rough"), roughness, 0.0, 1.0)
+    _ = ui_end_frame(ctx)
+    assert_true(sr2.committed)
+
+    ui_ctx_destroy(ctx, _mock_free)
+    assert_equal(blk[unsafe_offset=0], blk[unsafe_offset=1])
+    _ = prims[0]
+    _ = ev1[0]
+    _ = ev2[0]
     _tracker_end(blk)
 
 

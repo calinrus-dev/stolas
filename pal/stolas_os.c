@@ -107,7 +107,12 @@ uint64_t stolas_peak_rss_kb(void) {
 #else
     struct rusage ru;
     if (getrusage(RUSAGE_SELF, &ru) != 0) return 0u;
-    return ru.ru_maxrss > 0 ? (uint64_t)ru.ru_maxrss : 0u;
+    if (ru.ru_maxrss <= 0) return 0u;
+#if defined(__APPLE__)
+    return (uint64_t)ru.ru_maxrss / 1024u;
+#else
+    return (uint64_t)ru.ru_maxrss;
+#endif
 #endif
 }
 

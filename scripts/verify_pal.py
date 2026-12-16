@@ -53,13 +53,20 @@ def main() -> int:
 
     # Prefer host /usr/bin/ld if pixi clang hits sanitizer linker paths cleanly
     env = os.environ.copy()
+    is_macos = platform.system() == "Darwin"
     flags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wpedantic", "-O2", f"-I{PAL}"]
     san = ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
     libs = ["-lpthread", "-ldl"]
+    extra_objs: list[str] = []
+    if is_macos:
+        macos_obj = OUT / "stolas_macos.o"
+        run([cc, "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-O2", "-fPIC", f"-I{PAL}", "-c", str(PAL / "stolas_macos.m"), "-o", str(macos_obj)], env=env)
+        extra_objs.append(str(macos_obj))
+        libs.extend(["-framework", "Cocoa", "-framework", "QuartzCore"])
 
     pal_bin = OUT / "test_stolas_pal"
     tlsf_bin = OUT / "test_stolas_tlsf"
-    run([cc, *flags, *san, str(ROOT / "tests" / "test_stolas_pal.c"), *pal_srcs, *libs, "-o", str(pal_bin)], env=env)
+    run([cc, *flags, *san, str(ROOT / "tests" / "test_stolas_pal.c"), *pal_srcs, *extra_objs, *libs, "-o", str(pal_bin)], env=env)
     run([str(pal_bin)], env=env)
 
     run([cc, *flags, *san, str(ROOT / "tests" / "test_stolas_tlsf.c"), str(PAL / "stolas_vk_alloc.c"), "-o", str(tlsf_bin)], env=env)
@@ -68,7 +75,7 @@ def main() -> int:
     # Also build static library build/libstolas_pal.a for external C/Mojo consumers
     ar = shutil.which("llvm-ar") or shutil.which("ar")
     if ar:
-        objs = []
+        objs = list(extra_objs)
         for s in PAL_SOURCES:
             obj = OUT / (Path(s).stem + ".o")
             run([cc, *flags, "-fPIC", "-c", str(PAL / s), "-o", str(obj)], env=env)
@@ -76,7 +83,8 @@ def main() -> int:
         lib_a = ROOT / "build" / "libstolas_pal.a"
         run([ar, "rcs", str(lib_a), *objs], env=env)
 
-    print("PASS STOLAS PAL C11 + ASan/UBSan | 6 modules + libstolas_pal.a verified")
+    mod_cnt = len(PAL_SOURCES) + (1 if is_macos else 0)
+    print(f"PASS STOLAS PAL C11 + ASan/UBSan | {mod_cnt} modules + libstolas_pal.a verified")
     return 0
 
 
