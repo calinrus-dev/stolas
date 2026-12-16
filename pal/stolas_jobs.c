@@ -122,7 +122,7 @@ static void* job_pool_worker(void* arg) {
                        atomic_load_explicit(&g_job_pool.generation, memory_order_seq_cst) == seen_gen) {
                     pthread_cond_wait(&g_job_pool.cv_work, &g_job_pool.mu);
                 }
-                atomic_fetch_sub_explicit(&g_job_pool.sleeping, 1u, memory_order_relaxed);
+                atomic_fetch_sub_explicit(&g_job_pool.sleeping, 1u, memory_order_seq_cst);
                 pthread_mutex_unlock(&g_job_pool.mu);
                 if (atomic_load_explicit(&g_job_pool.shutdown, memory_order_acquire)) break;
                 g = atomic_load_explicit(&g_job_pool.generation, memory_order_acquire);
@@ -150,8 +150,12 @@ static void* job_pool_worker(void* arg) {
                     job_pool_invoke((uint32_t)begin, (uint32_t)end, wid);
                 }
             }
-            atomic_fetch_sub_explicit(&g_job_pool.active_workers, 1u, memory_order_release);
         }
+        /* Every live worker unconditionally completes the generation barrier so the
+           main thread cannot overwrite job fields or tear down caller stack context
+           while an inactive worker from a smaller active_bg_limit dispatch is still
+           observing the previous generation (prevents ARM64/oversubscribed ABA). */
+        atomic_fetch_sub_explicit(&g_job_pool.active_workers, 1u, memory_order_release);
     }
     g_tls_in_worker = 0u;
     return NULL;
@@ -286,7 +290,7 @@ static void job_pool_dispatch_impl(
     g_job_pool.grain_size      = grain_size;
     g_job_pool.active_bg_limit = active_bg;
     atomic_store_explicit(&g_job_pool.next_item, 0ULL, memory_order_relaxed);
-    atomic_store_explicit(&g_job_pool.active_workers, active_bg, memory_order_relaxed);
+    atomic_store_explicit(&g_job_pool.active_workers, avail_bg, memory_order_relaxed);
     atomic_fetch_add_explicit(&g_job_pool.generation, 1u, memory_order_seq_cst);
     if (atomic_load_explicit(&g_job_pool.sleeping, memory_order_seq_cst) > 0u) {
         pthread_mutex_lock(&g_job_pool.mu);
