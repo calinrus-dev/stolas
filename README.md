@@ -1,24 +1,21 @@
 # Stolas
 
-[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-10B981.svg)](LICENSE-MIT)
-[![CI](https://github.com/calinrus-dev/stolas/actions/workflows/ci.yml/badge.svg)](https://github.com/calinrus-dev/stolas/actions/workflows/ci.yml)
-![Mojo 1.2.0](https://img.shields.io/badge/Mojo-1.2.0-11141A.svg)
-![C11 PAL](https://img.shields.io/badge/PAL-Strict%20C11%20ASan%2FUBSan-11141A.svg)
+Stolas provides the C platform code used by [Phoenix](https://github.com/calinrus-dev/phoenix) and [Malphas Engine](https://github.com/calinrus-dev/malphas-engine). Applications can compile individual modules for jobs, memory, I/O or windowing. The [Mojo UI library](src/ui/) is a separate package.
 
-Universal **C11 Platform Abstraction Layer (PAL)**, **TLSF GPU VRAM sub-allocator**, and **standalone GPU-agnostic SDF UI library** written in **Mojo 1.2** and strict **C11** — with zero SDL, GLFW, Qt, ImGui, VMA, or Python runtime dependencies.
+## A job pool regression
 
-Stolas serves as the shared native foundation for the Mojo 1.2 systems ecosystem (**Malphas Engine**, **Phoenix**, **Agares**, and standalone desktop/GUI tools).
+A small dispatch can leave some workers idle. When the next dispatch uses the full pool, every worker needs to agree on which generation is running. The [regression test](tests/test_stolas_pal.c#L164-L180) alternates 32 and 1,024 items for 600 dispatches, checking the result after each one.
 
----
+From the repository root, run `pixi run test-pal` with [Pixi](https://pixi.sh/) to exercise the C layer. The [dispatch code](pal/stolas_jobs.c#L256-L322) shows where the mutex and the generation barrier are used.
 
 ## What Stolas Provides
 
 | Component | Path | Language | What It Provides |
 | :--- | :--- | :---: | :--- |
-| **Universal C11 ABI & DLPack v1.0** | [`pal/stolas_abi.h`](pal/stolas_abi.h) | C11 | Fixed-width `<stdint.h>` ABI (`StolasInputEvent` `16 B`, `StolasUIPrimitive` `64 B`, `StolasUIPushGPU` `32 B`), normalized keys/modifiers/cursors, 4-arg & 5-arg job callbacks, official DLPack v1.0 C structs (`kDLCPU`, `kDLCUDA`, `kDLVulkan`). |
+| **C11 ABI & DLPack v1.0** | [`pal/stolas_abi.h`](pal/stolas_abi.h) | C11 | Fixed-width `<stdint.h>` ABI (`StolasInputEvent` `16 B`, `StolasUIPrimitive` `64 B`, `StolasUIPushGPU` `32 B`), normalized keys/modifiers/cursors, 4-arg & 5-arg job callbacks, official DLPack v1.0 C structs (`kDLCPU`, `kDLCUDA`, `kDLVulkan`). |
 | **OS, CoW Buffers, DLPack & Async Queues** | [`pal/stolas_os.h`](pal/stolas_os.h), [`pal/stolas_os.c`](pal/stolas_os.c) | C11 | 64B+ aligned alloc, monotonic clock/RSS, atomic refcounted CoW buffers, zero-copy DLPack v1.0 export, safe `mmap`/pipe reader, 4 MiB chunked & streaming writers, stage threads, bounded MPMC ring queue, async-signal-safe pipe reader (POSIX + Win32). |
-| **Lock-Free Dekker `JobPool`** | [`pal/stolas_jobs.h`](pal/stolas_jobs.h), [`pal/stolas_jobs.c`](pal/stolas_jobs.c) | C11 | Up to 64 threads (`63` workers + caller = worker `0`) on Linux, macOS, and Android ARM64, 64B-isolated cache lines, spin-then-park Dekker wakeup (`0.0%` idle CPU), recursive-safe nested dispatch, supporting both 4-arg (`stolas_job_pool_dispatch`) and 5-arg (`stolas_work_pool_dispatch`) signatures. |
-| **Native Windowing & Input** | [`pal/stolas_wayland.h`](pal/stolas_wayland.h), [`pal/stolas_xcb.h`](pal/stolas_xcb.h), [`pal/stolas_macos.h`](pal/stolas_macos.h), [`pal/stolas_macos.m`](pal/stolas_macos.m), [`pal/stolas_keys.h`](pal/stolas_keys.h) | C11 / ObjC ARC | Linux runtime `dlopen` Wayland (`wl_display`, `xdg_wm_base`, `wp_cursor_shape_manager_v1`, `0.0%` `epoll` idle) + XCB fallback + unified evdev key/ASCII/modifier mapping; macOS native Cocoa `NSWindow` + `CAMetalLayer` + Retina HiDPI + `NSCursor` + `0.0%` `NSDate distantFuture` idle wait. |
+| **Job pool** | [`pal/stolas_jobs.h`](pal/stolas_jobs.h), [`pal/stolas_jobs.c`](pal/stolas_jobs.c) | C11 | Persistent workers and a participating caller. A mutex serializes dispatch. Each worker synchronizes at a generation barrier. |
+| **Native Windowing & Input** | [`pal/stolas_wayland.h`](pal/stolas_wayland.h), [`pal/stolas_xcb.h`](pal/stolas_xcb.h), [`pal/stolas_macos.h`](pal/stolas_macos.h), [`pal/stolas_macos.m`](pal/stolas_macos.m), [`pal/stolas_keys.h`](pal/stolas_keys.h) | C11 / ObjC ARC | Linux runtime `dlopen` Wayland (`wl_display`, `xdg_wm_base`, `wp_cursor_shape_manager_v1`, blocking `epoll` wait) + XCB fallback + unified evdev key/ASCII/modifier mapping; macOS native Cocoa `NSWindow` + `CAMetalLayer` + Retina HiDPI + `NSCursor` + idle wait with `NSDate distantFuture`. |
 | **TLSF GPU VRAM Sub-Allocator** | [`pal/stolas_vk_alloc.h`](pal/stolas_vk_alloc.h), [`pal/stolas_vk_alloc.c`](pal/stolas_vk_alloc.c) | C11 | Pure C11 Two-Level Segregated Fit sub-allocator separating linear device, linear host, optimal image, and transient aliased pools (`0` C++ / VMA deps, verified `0` leaks over 50 churn cycles). |
 | **Freestanding Mojo Runtime Shim** | [`pal/stolas_kgen_shim.c`](pal/stolas_kgen_shim.c) | C11 | Zero-CRT `/NOENTRY` Win64 COFF shim (`memcpy`/`memmove`/`memset`/`__chkstk`/`_fltused` plus freestanding `sinf`/`cosf`/`sin`/`cos`/`sincos` trig shims) and POSIX/Win32 `KGEN_CompilerRT_AlignedAlloc`/`Free`. |
 | **GPU-Agnostic SDF UI Library (`ui`)** | [`src/ui/`](src/ui/) | Mojo 1.2 | Zero-dependency standalone Mojo library: `64 B` instanced SDF primitives (`BACKDROP_BLUR`, `HOVER_REVEAL`), `MUIA0001` `1024x1024` baked SDF font/icon atlas (`UiFontMetrics` + `512x512` embedded fallback), 58 technical icons, Obsidian Dark & Alabaster Light themes, flex Row/Col layout, 16-level clip stack, scroll, splitters, bounded scrubbers, tactile sliders (`ui_slider_f32`), progress bars, critically damped settle-to-idle easing (`ui_ease_towards`), `#RRGGBB`+HSV color picker, deferred Z-overlays. |
