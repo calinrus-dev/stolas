@@ -1,3 +1,4 @@
+from std.memory import OpaquePointer
 from std.utils import StaticTuple
 from std.ffi import external_call
 from std.testing import assert_almost_equal, assert_equal, assert_true, TestSuite
@@ -266,7 +267,7 @@ def test_layout_clip_culling_scroll_and_overlay() raises:
     var evs = List[UiInputEvent](capacity=2)
     evs.append(UiInputEvent(UI_EVENT_POINTER_MOV, 0, 50.0, 160.0))
     evs.append(UiInputEvent(UI_EVENT_POINTER_SCROLL, 0, 0.0, -3.0))
-    var ep = Pointer[UiInputEvent, ImmutAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr()))
+    var ep = Pointer[UiInputEvent, ImmAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr()))
     ui_begin_frame(ctx, 1280.0, 720.0, 1.0, pp, 1024, ep, 2, 1.1)
     _ = ui_scroll_begin(ctx, ui_id(String("scroll_list")), vp, scroll, 2.0, 4.0)
     for _ in range(30):
@@ -302,7 +303,7 @@ def test_splitter_scrubber_text_edit_and_widgets() raises:
     # Frame A: press on splitter at x=262
     evs.clear()
     evs.append(UiInputEvent(UI_EVENT_POINTER_BTN, UI_BTN_LEFT, 262.0, 200.0))
-    ui_begin_frame(ctx, 1280.0, 720.0, 1.0, pp, 1024, Pointer[UiInputEvent, ImmutAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), len(evs), 0.1)
+    ui_begin_frame(ctx, 1280.0, 720.0, 1.0, pp, 1024, Pointer[UiInputEvent, ImmAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), len(evs), 0.1)
     _ = ui_splitter(ctx, split_id, UiRect(260.0, 0.0, 6.0, 720.0), True, pane_w, 180.0, 420.0)
     assert_equal(ctx.input.cursor_shape, UI_CURSOR_RESIZE_EW)
     _ = ui_end_frame(ctx)
@@ -310,7 +311,7 @@ def test_splitter_scrubber_text_edit_and_widgets() raises:
     # Frame B: drag right by +60 px
     evs.clear()
     evs.append(UiInputEvent(UI_EVENT_POINTER_MOV, 0, 322.0, 200.0))
-    ui_begin_frame(ctx, 1280.0, 720.0, 1.0, pp, 1024, Pointer[UiInputEvent, ImmutAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), len(evs), 0.12)
+    ui_begin_frame(ctx, 1280.0, 720.0, 1.0, pp, 1024, Pointer[UiInputEvent, ImmAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), len(evs), 0.12)
     assert_true(ui_splitter(ctx, split_id, UiRect(pane_w, 0.0, 6.0, 720.0), True, pane_w, 180.0, 420.0))
     assert_almost_equal(pane_w, Float32(320.0), atol=1e-3)
     _ = ui_end_frame(ctx)
@@ -318,7 +319,7 @@ def test_splitter_scrubber_text_edit_and_widgets() raises:
     # Frame C: release
     evs.clear()
     evs.append(UiInputEvent(UI_EVENT_POINTER_BTN, UI_BTN_LEFT | UI_BTN_RELEASE_BIT, 322.0, 200.0))
-    ui_begin_frame(ctx, 1280.0, 720.0, 1.0, pp, 1024, Pointer[UiInputEvent, ImmutAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), len(evs), 0.14)
+    ui_begin_frame(ctx, 1280.0, 720.0, 1.0, pp, 1024, Pointer[UiInputEvent, ImmAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), len(evs), 0.14)
     _ = ui_splitter(ctx, split_id, UiRect(pane_w, 0.0, 6.0, 720.0), True, pane_w, 180.0, 420.0)
     _ = ui_end_frame(ctx)
 
@@ -328,14 +329,14 @@ def test_splitter_scrubber_text_edit_and_widgets() raises:
     var sc_rect = UiRect(100.0, 100.0, 90.0, 24.0)
     evs.clear()
     evs.append(UiInputEvent(UI_EVENT_POINTER_BTN, UI_BTN_LEFT, 120.0, 112.0))
-    ui_begin_frame(ctx, 1280.0, 720.0, 1.0, pp, 1024, Pointer[UiInputEvent, ImmutAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), len(evs), 1.0)
+    ui_begin_frame(ctx, 1280.0, 720.0, 1.0, pp, 1024, Pointer[UiInputEvent, ImmAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), len(evs), 1.0)
     var r1 = ui_float_scrubber(ctx, sc_id, sc_rect, String("X"), val, 0.05, -100.0, 100.0, ctx.theme.axis_x)
     assert_true(not r1.changed and not r1.committed)
     _ = ui_end_frame(ctx)
 
     evs.clear()
     evs.append(UiInputEvent(UI_EVENT_POINTER_MOV, 0, 160.0, 112.0))  # +40px * 0.05 = +2.0 -> 3.0
-    ui_begin_frame(ctx, 1280.0, 720.0, 1.0, pp, 1024, Pointer[UiInputEvent, ImmutAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), len(evs), 1.02)
+    ui_begin_frame(ctx, 1280.0, 720.0, 1.0, pp, 1024, Pointer[UiInputEvent, ImmAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), len(evs), 1.02)
     var r2 = ui_float_scrubber(ctx, sc_id, sc_rect, String("X"), val, 0.05, -100.0, 100.0, ctx.theme.axis_x)
     assert_true(r2.changed and not r2.committed)
     assert_almost_equal(val, Float32(3.0), atol=1e-4)
@@ -343,7 +344,7 @@ def test_splitter_scrubber_text_edit_and_widgets() raises:
 
     evs.clear()
     evs.append(UiInputEvent(UI_EVENT_POINTER_BTN, UI_BTN_LEFT | UI_BTN_RELEASE_BIT, 160.0, 112.0))
-    ui_begin_frame(ctx, 1280.0, 720.0, 1.0, pp, 1024, Pointer[UiInputEvent, ImmutAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), len(evs), 1.05)
+    ui_begin_frame(ctx, 1280.0, 720.0, 1.0, pp, 1024, Pointer[UiInputEvent, ImmAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), len(evs), 1.05)
     var r3 = ui_float_scrubber(ctx, sc_id, sc_rect, String("X"), val, 0.05, -100.0, 100.0, ctx.theme.axis_x)
     assert_true(r3.committed)
     _ = ui_end_frame(ctx)
@@ -352,7 +353,7 @@ def test_splitter_scrubber_text_edit_and_widgets() raises:
     evs.clear()
     evs.append(UiInputEvent(UI_EVENT_POINTER_BTN, UI_BTN_LEFT, 120.0, 112.0))
     evs.append(UiInputEvent(UI_EVENT_POINTER_BTN, UI_BTN_LEFT | UI_BTN_RELEASE_BIT, 120.0, 112.0))
-    ui_begin_frame(ctx, 1280.0, 720.0, 1.0, pp, 1024, Pointer[UiInputEvent, ImmutAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), len(evs), 2.0)
+    ui_begin_frame(ctx, 1280.0, 720.0, 1.0, pp, 1024, Pointer[UiInputEvent, ImmAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), len(evs), 2.0)
     var r4 = ui_float_scrubber(ctx, sc_id, sc_rect, String("X"), val, 0.05, -100.0, 100.0, ctx.theme.axis_x)
     assert_true(r4.editing)
     _ = ui_end_frame(ctx)
@@ -366,7 +367,7 @@ def test_splitter_scrubber_text_edit_and_widgets() raises:
     for i in range(len(tb)):
         evs.append(UiInputEvent(UI_EVENT_TEXT_CHAR, UInt32(tb[i]), 0.0, 0.0))
     evs.append(UiInputEvent(UI_EVENT_KEY, UI_KEY_ENTER, 0.0, 0.0))
-    ui_begin_frame(ctx, 1280.0, 720.0, 1.0, pp, 1024, Pointer[UiInputEvent, ImmutAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), len(evs), 2.1)
+    ui_begin_frame(ctx, 1280.0, 720.0, 1.0, pp, 1024, Pointer[UiInputEvent, ImmAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), len(evs), 2.1)
     var r5 = ui_float_scrubber(ctx, sc_id, sc_rect, String("X"), val, 0.05, -100.0, 100.0, ctx.theme.axis_x)
     assert_true(r5.changed and r5.committed and not r5.editing)
     assert_almost_equal(val, Float32(-12.5), atol=1e-4)
@@ -376,13 +377,13 @@ def test_splitter_scrubber_text_edit_and_widgets() raises:
     evs.clear()
     evs.append(UiInputEvent(UI_EVENT_POINTER_BTN, UI_BTN_LEFT, 120.0, 112.0))
     evs.append(UiInputEvent(UI_EVENT_POINTER_BTN, UI_BTN_LEFT | UI_BTN_RELEASE_BIT, 120.0, 112.0))
-    ui_begin_frame(ctx, 1280.0, 720.0, 1.0, pp, 1024, Pointer[UiInputEvent, ImmutAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), len(evs), 2.5)
+    ui_begin_frame(ctx, 1280.0, 720.0, 1.0, pp, 1024, Pointer[UiInputEvent, ImmAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), len(evs), 2.5)
     assert_true(ui_float_scrubber(ctx, sc_id, sc_rect, String("X"), val, 0.05, -100.0, 100.0, ctx.theme.axis_x).editing)
     _ = ui_end_frame(ctx)
     evs.clear()
     evs.append(UiInputEvent(UI_EVENT_TEXT_CHAR, UInt32(57), 0.0, 0.0))  # '9'
     evs.append(UiInputEvent(UI_EVENT_KEY, UI_KEY_ESC, 0.0, 0.0))
-    ui_begin_frame(ctx, 1280.0, 720.0, 1.0, pp, 1024, Pointer[UiInputEvent, ImmutAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), len(evs), 2.6)
+    ui_begin_frame(ctx, 1280.0, 720.0, 1.0, pp, 1024, Pointer[UiInputEvent, ImmAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), len(evs), 2.6)
     var r6 = ui_float_scrubber(ctx, sc_id, sc_rect, String("X"), val, 0.05, -100.0, 100.0, ctx.theme.axis_x)
     assert_true(not r6.changed and not r6.committed and not r6.editing)
     assert_almost_equal(val, Float32(-12.5), atol=1e-4)
@@ -396,7 +397,7 @@ def test_splitter_scrubber_text_edit_and_widgets() raises:
     var tlen: Int32 = 0
     evs.clear()
     evs.append(UiInputEvent(UI_EVENT_POINTER_BTN, UI_BTN_RIGHT, 60.0, 260.0))
-    ui_begin_frame(ctx, 1280.0, 720.0, 1.0, pp, 1024, Pointer[UiInputEvent, ImmutAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), len(evs), 3.0, UI_MOD_SHIFT)
+    ui_begin_frame(ctx, 1280.0, 720.0, 1.0, pp, 1024, Pointer[UiInputEvent, ImmAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), len(evs), 3.0, UI_MOD_SHIFT)
     ui_begin_col(ctx, UiRect(10.0, 10.0, 300.0, 400.0), 4.0, 4.0)
     _ = ui_button(ctx, ui_id(String("btn")), ui_next_rect(ctx, 0.0, 24.0), String("Spawn"), True)
     _ = ui_icon_button(ctx, ui_id(String("ib")), ui_next_rect(ctx, 28.0, 24.0), ICON_PLAY, True)
@@ -479,7 +480,7 @@ def _fmt(v: Float32, dec: Int, cap: Int = 32) -> String:
 
 def _parse(s: String, mut out_val: Float32) -> Bool:
     var b = s.as_bytes()
-    return ui_parse_f32_bytes(Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=Int(b.unsafe_ptr())), len(b), out_val)
+    return ui_parse_f32_bytes(Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(b.unsafe_ptr())), len(b), out_val)
 
 
 def test_format_parse_f32_non_finite_and_overflow() raises:
@@ -526,7 +527,7 @@ def test_fluent_themes_accent_and_tooltip_overlay() raises:
         prims.append(UIPrimitive.panel(0, 0, 0, 0, 0, 0))
     var pp = Pointer[UIPrimitive, MutUntrackedOrigin](unsafe_from_address=Int(prims.unsafe_ptr()))
     var evs = [UiInputEvent(UI_EVENT_POINTER_MOV, 0, 20.0, 20.0)]
-    ui_begin_frame(ctx, 800.0, 600.0, 1.5, pp, 256, Pointer[UiInputEvent, ImmutAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), 1, 0.0)
+    ui_begin_frame(ctx, 800.0, 600.0, 1.5, pp, 256, Pointer[UiInputEvent, ImmAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), 1, 0.0)
     ui_set_theme(ctx, True, ACCENT_SAGE)
     assert_true(ctx.theme.is_light)
     assert_almost_equal(ctx.theme.dpi_scale, Float32(1.5), atol=1e-6)
@@ -554,7 +555,7 @@ def test_color_hex_hsv_picker_and_segmented() raises:
     var col: UInt32 = 0
     var s_hex = String("#4C9AEC")
     var sb = s_hex.as_bytes()
-    assert_true(ui_parse_hex_color(Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=Int(sb.unsafe_ptr())), len(sb), col))
+    assert_true(ui_parse_hex_color(Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(sb.unsafe_ptr())), len(sb), col))
     assert_equal(col, rgba8(0x4C, 0x9A, 0xEC, 0xFF))
     var out_b = StaticTuple[UInt8, 16](fill=0)
     var op = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(Pointer(to=out_b)))
@@ -566,7 +567,7 @@ def test_color_hex_hsv_picker_and_segmented() raises:
     # Invalid hex fails without mutating col
     var bad = String("#ZZZZZZ")
     var bb = bad.as_bytes()
-    assert_true(not ui_parse_hex_color(Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=Int(bb.unsafe_ptr())), len(bb), col))
+    assert_true(not ui_parse_hex_color(Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(bb.unsafe_ptr())), len(bb), col))
     assert_equal(col, rgba8(0x4C, 0x9A, 0xEC, 0xFF))
 
     # 2. HSV round-trip accuracy
@@ -593,7 +594,7 @@ def test_color_hex_hsv_picker_and_segmented() raises:
         UiInputEvent(UI_EVENT_POINTER_BTN, UI_BTN_LEFT, 20.0, 20.0),
         UiInputEvent(UI_EVENT_POINTER_BTN, UI_BTN_LEFT | UI_BTN_RELEASE_BIT, 20.0, 20.0),
     ]
-    ui_begin_frame(ctx, 800.0, 600.0, 1.0, pp, 512, Pointer[UiInputEvent, ImmutAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), 2, 0.1)
+    ui_begin_frame(ctx, 800.0, 600.0, 1.0, pp, 512, Pointer[UiInputEvent, ImmAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr())), 2, 0.1)
     _ = ui_color_picker(ctx, ui_id(String("accent_pick")), UiRect(10.0, 10.0, 120.0, 24.0), col, picker)
     assert_true(picker.open)
     assert_true(ctx.overlay_count > 100)  # 12x8 SV grid + 18 hue steps + 6 presets
@@ -604,7 +605,7 @@ def test_color_hex_hsv_picker_and_segmented() raises:
         UiInputEvent(UI_EVENT_POINTER_BTN, UI_BTN_LEFT, 250.0, 20.0),
         UiInputEvent(UI_EVENT_POINTER_BTN, UI_BTN_LEFT | UI_BTN_RELEASE_BIT, 250.0, 20.0),
     ]
-    ui_begin_frame(ctx, 800.0, 600.0, 1.0, pp, 512, Pointer[UiInputEvent, ImmutAnyOrigin](unsafe_from_address=Int(evs2.unsafe_ptr())), 2, 0.2)
+    ui_begin_frame(ctx, 800.0, 600.0, 1.0, pp, 512, Pointer[UiInputEvent, ImmAnyOrigin](unsafe_from_address=Int(evs2.unsafe_ptr())), 2, 0.2)
     var seg_ch = ui_segmented_3(ctx, ui_id(String("vmode")), UiRect(200.0, 10.0, 100.0, 24.0), String("3D"), String("2D"), String("UI"), mode)
     assert_true(seg_ch)
     assert_equal(mode, UInt32(1))
@@ -640,7 +641,7 @@ def test_slider_progress_bar_and_ease_settle() raises:
     var srect = UiRect(10.0, 10.0, 240.0, 24.0)
     # Click near 75% across the track (track starts after label ~81px, ends before val ~46px)
     var ev1 = [UiInputEvent(UI_EVENT_POINTER_BTN, UI_BTN_LEFT, 165.0, 22.0)]
-    ui_begin_frame(ctx, 800.0, 600.0, 1.0, pp, 256, Pointer[UiInputEvent, ImmutAnyOrigin](unsafe_from_address=Int(ev1.unsafe_ptr())), 1, 0.1)
+    ui_begin_frame(ctx, 800.0, 600.0, 1.0, pp, 256, Pointer[UiInputEvent, ImmAnyOrigin](unsafe_from_address=Int(ev1.unsafe_ptr())), 1, 0.1)
     var sr1 = ui_slider_f32(ctx, sid, srect, String("Rough"), roughness, 0.0, 1.0)
     ui_progress_bar(ctx, UiRect(10.0, 44.0, 200.0, 18.0), roughness, 0, String("Loading"))
     var cnt1 = Int(ui_end_frame(ctx))
@@ -649,7 +650,7 @@ def test_slider_progress_bar_and_ease_settle() raises:
     assert_true(cnt1 > 10)
 
     var ev2 = [UiInputEvent(UI_EVENT_POINTER_BTN, UI_BTN_LEFT | UI_BTN_RELEASE_BIT, 165.0, 22.0)]
-    ui_begin_frame(ctx, 800.0, 600.0, 1.0, pp, 256, Pointer[UiInputEvent, ImmutAnyOrigin](unsafe_from_address=Int(ev2.unsafe_ptr())), 1, 0.12)
+    ui_begin_frame(ctx, 800.0, 600.0, 1.0, pp, 256, Pointer[UiInputEvent, ImmAnyOrigin](unsafe_from_address=Int(ev2.unsafe_ptr())), 1, 0.12)
     var sr2 = ui_slider_f32(ctx, sid, srect, String("Rough"), roughness, 0.0, 1.0)
     _ = ui_end_frame(ctx)
     assert_true(sr2.committed)

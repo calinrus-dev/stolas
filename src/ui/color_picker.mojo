@@ -97,7 +97,7 @@ def ui_color_picker(
     var hres = ui_text_input(ctx, hex_id, hex_r, hex_ptr, picker.hex_len, 8, String("#RRGGBB"))
     if hres.changed or hres.committed:
         var parsed: UInt32 = 0
-        if ui_parse_hex_color(Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=Int(hex_ptr)), Int(picker.hex_len), parsed):
+        if ui_parse_hex_color(Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(hex_ptr)), Int(picker.hex_len), parsed):
             if parsed != color_rgba8:
                 color_rgba8 = parsed
                 picker.last_rgba = parsed

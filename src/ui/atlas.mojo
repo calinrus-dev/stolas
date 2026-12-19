@@ -87,7 +87,7 @@ struct UiFontMetrics(Copyable, Movable):
         self.quad_scale_h = Float32(1.0)
         self.centered = False
 
-    def load_baked(mut self, adv_ptr: Pointer[Float32, ImmutAnyOrigin]):
+    def load_baked(mut self, adv_ptr: Pointer[Float32, ImmAnyOrigin]):
         var dst = Pointer[Float32, MutUntrackedOrigin](unsafe_from_address=Int(Pointer(to=self.advances)))
         for i in range(96):
             var v = adv_ptr[unsafe_offset=i]
@@ -103,7 +103,7 @@ struct UiFontMetrics(Copyable, Movable):
         var idx = ch - 32
         if idx < 0 or idx >= 96:
             return Float32(0.54)
-        var src = Pointer[Float32, ImmutAnyOrigin](unsafe_from_address=Int(Pointer(to=self.advances)))
+        var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=Int(Pointer(to=self.advances)))
         return src[unsafe_offset=idx]
 
 
@@ -540,7 +540,7 @@ def ui_glyph_uv_fp16(cell_id: UInt32) -> SIMD[DType.uint16, 4]:
     return SIMD[DType.uint16, 4](f32_to_fp16(m.u0), f32_to_fp16(m.v0), f32_to_fp16(m.u1), f32_to_fp16(m.v1))
 
 @always_inline
-def ui_measure_bytes_px(ptr: Pointer[UInt8, ImmutAnyOrigin], length: Int, font_size_px: Float32) -> Float32:
+def ui_measure_bytes_px(ptr: Pointer[UInt8, ImmAnyOrigin], length: Int, font_size_px: Float32) -> Float32:
     return Float32(length) * font_size_px * Float32(0.62) if length > 0 else Float32(0.0)
 
 @always_inline
@@ -548,7 +548,7 @@ def ui_measure_text_px(text: String, font_size_px: Float32) -> Float32:
     return Float32(len(text.as_bytes())) * font_size_px * Float32(0.62)
 
 
-def ui_measure_bytes_px_ex(ptr: Pointer[UInt8, ImmutAnyOrigin], length: Int, font_size_px: Float32, metrics: UiFontMetrics) -> Float32:
+def ui_measure_bytes_px_ex(ptr: Pointer[UInt8, ImmAnyOrigin], length: Int, font_size_px: Float32, metrics: UiFontMetrics) -> Float32:
     if length <= 0 or Int(ptr) == 0:
         return Float32(0.0)
     if not metrics.centered:
@@ -564,7 +564,7 @@ def ui_measure_text_px_ex(text: String, font_size_px: Float32, metrics: UiFontMe
     if len(span) == 0:
         return Float32(0.0)
     var w = ui_measure_bytes_px_ex(
-        Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=Int(span.unsafe_ptr())),
+        Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(span.unsafe_ptr())),
         len(span), font_size_px, metrics,
     )
     _ = span[0]
@@ -573,7 +573,7 @@ def ui_measure_text_px_ex(text: String, font_size_px: Float32, metrics: UiFontMe
 
 def ui_emit_text_bytes_ex(
     out_prims: Pointer[UIPrimitive, MutUntrackedOrigin], mut prim_count: Int, max_prims: Int,
-    x: Float32, y: Float32, bytes_ptr: Pointer[UInt8, ImmutAnyOrigin], length: Int,
+    x: Float32, y: Float32, bytes_ptr: Pointer[UInt8, ImmAnyOrigin], length: Int,
     font_size_px: Float32, fg_rgba8: UInt32,
     clip_x0: Float32, clip_y0: Float32, clip_x1: Float32, clip_y1: Float32,
     metrics: UiFontMetrics,
@@ -615,7 +615,7 @@ def ui_emit_text_ex(
         return 0
     var emitted = ui_emit_text_bytes_ex(
         out_prims, prim_count, max_prims, x, y,
-        Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=Int(span.unsafe_ptr())),
+        Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(span.unsafe_ptr())),
         len(span), font_size_px, fg_rgba8, clip_x0, clip_y0, clip_x1, clip_y1, metrics,
     )
     _ = span[0]
@@ -624,7 +624,7 @@ def ui_emit_text_ex(
 
 def ui_emit_text_bytes(
     out_prims: Pointer[UIPrimitive, MutUntrackedOrigin], mut prim_count: Int, max_prims: Int,
-    x: Float32, y: Float32, bytes_ptr: Pointer[UInt8, ImmutAnyOrigin], length: Int,
+    x: Float32, y: Float32, bytes_ptr: Pointer[UInt8, ImmAnyOrigin], length: Int,
     font_size_px: Float32, fg_rgba8: UInt32,
     clip_x0: Float32, clip_y0: Float32, clip_x1: Float32, clip_y1: Float32,
 ) -> Int:

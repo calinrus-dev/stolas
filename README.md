@@ -18,14 +18,14 @@ From the repository root, run `pixi run test-pal` with [Pixi](https://pixi.sh/) 
 | **Native Windowing & Input** | [`pal/stolas_wayland.h`](pal/stolas_wayland.h), [`pal/stolas_xcb.h`](pal/stolas_xcb.h), [`pal/stolas_macos.h`](pal/stolas_macos.h), [`pal/stolas_macos.m`](pal/stolas_macos.m), [`pal/stolas_keys.h`](pal/stolas_keys.h) | C11 / ObjC ARC | Linux runtime `dlopen` Wayland (`wl_display`, `xdg_wm_base`, `wp_cursor_shape_manager_v1`, blocking `epoll` wait) + XCB fallback + unified evdev key/ASCII/modifier mapping; macOS native Cocoa `NSWindow` + `CAMetalLayer` + Retina HiDPI + `NSCursor` + idle wait with `NSDate distantFuture`. |
 | **TLSF GPU VRAM Sub-Allocator** | [`pal/stolas_vk_alloc.h`](pal/stolas_vk_alloc.h), [`pal/stolas_vk_alloc.c`](pal/stolas_vk_alloc.c) | C11 | Pure C11 Two-Level Segregated Fit sub-allocator separating linear device, linear host, optimal image, and transient aliased pools (`0` C++ / VMA deps, verified `0` leaks over 50 churn cycles). |
 | **Freestanding Mojo Runtime Shim** | [`pal/stolas_kgen_shim.c`](pal/stolas_kgen_shim.c) | C11 | Zero-CRT `/NOENTRY` Win64 COFF shim (`memcpy`/`memmove`/`memset`/`__chkstk`/`_fltused` plus freestanding `sinf`/`cosf`/`sin`/`cos`/`sincos` trig shims) and POSIX/Win32 `KGEN_CompilerRT_AlignedAlloc`/`Free`. |
-| **GPU-Agnostic SDF UI Library (`ui`)** | [`src/ui/`](src/ui/) | Mojo 1.2 | Zero-dependency standalone Mojo library: `64 B` instanced SDF primitives (`BACKDROP_BLUR`, `HOVER_REVEAL`), `MUIA0001` `1024x1024` baked SDF font/icon atlas (`UiFontMetrics` + `512x512` embedded fallback), 58 technical icons, Obsidian Dark & Alabaster Light themes, flex Row/Col layout, 16-level clip stack, scroll, splitters, bounded scrubbers, tactile sliders (`ui_slider_f32`), progress bars, critically damped settle-to-idle easing (`ui_ease_towards`), `#RRGGBB`+HSV color picker, deferred Z-overlays. |
+| **GPU-Agnostic SDF UI Library (`ui`)** | [`src/ui/`](src/ui/) | Mojo 1.3 | Zero-dependency standalone Mojo library: `64 B` instanced SDF primitives (`BACKDROP_BLUR`, `HOVER_REVEAL`), `MUIA0001` `1024x1024` baked SDF font/icon atlas (`UiFontMetrics` + `512x512` embedded fallback), 58 technical icons, Obsidian Dark & Alabaster Light themes, flex Row/Col layout, 16-level clip stack, scroll, splitters, bounded scrubbers, tactile sliders (`ui_slider_f32`), progress bars, critically damped settle-to-idle easing (`ui_ease_towards`), `#RRGGBB`+HSV color picker, deferred Z-overlays. |
 | **UI Shaders & Baked Atlas** | [`shaders/`](shaders/), [`assets/ui_atlas.mui`](assets/ui_atlas.mui) | Slang / `MUIA0001` | `3` `spirv-val`-verified SPIR-V 1.5 shaders (`ui_sdf.{vert,frag}`, `ui_blur.comp` 1/4-res GPU Kawase backdrop blur) + `1.0 MiB` R8 `FiraSans-Medium` + 58-icon Euclidean SDF atlas ([`scripts/bake_ui_atlas.py`](scripts/bake_ui_atlas.py)). |
 
 ---
 
 ## Quick Start
 
-Requires [`pixi`](https://pixi.sh/) (provisions Mojo 1.2, Clang, LLD, LLVM, Slang, and Python 3.11+).
+Requires [`pixi`](https://pixi.sh/) (provisions Mojo 1.3, Clang, LLD, LLVM, Slang, and Python 3.11+).
 
 ```bash
 # Run all verification gates (hygiene, C11 PAL + ASan/UBSan + TLSF, 3 SPIR-V shaders, Mojo UI tests)
