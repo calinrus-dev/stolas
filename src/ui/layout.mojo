@@ -1,3 +1,4 @@
+from std.memory import OpaquePointer
 from std.sys import size_of
 from std.utils import StaticTuple
 from ui.primitive import UIPrimitive
@@ -187,7 +188,7 @@ def ui_ctx_destroy(mut ctx: UiContext, free_fn: UiFreeFn):
 def ui_begin_frame(
     mut ctx: UiContext, fb_width: Float32, fb_height: Float32, dpi_scale: Float32,
     out_prims: Pointer[UIPrimitive, MutUntrackedOrigin], out_cap: Int,
-    events_ptr: Optional[Pointer[UiInputEvent, ImmutAnyOrigin]], event_count: Int,
+    events_ptr: Optional[Pointer[UiInputEvent, ImmAnyOrigin]], event_count: Int,
     time_seconds: Float32, modifiers: UInt32 = 0,
 ):
     ctx.fb_width = max(fb_width, Float32(1.0)); ctx.fb_height = max(fb_height, Float32(1.0))
@@ -211,7 +212,7 @@ def ui_end_frame(mut ctx: UiContext) -> UInt32:
         ui_overlay_end(ctx)
     if ctx.overlay_count > 0 and ctx.out_prims_ptr != 0 and ctx.overlay_buf_ptr != 0:
         var dst = Pointer[UIPrimitive, MutUntrackedOrigin](unsafe_from_address=Int(ctx.out_prims_ptr))
-        var src = Pointer[UIPrimitive, ImmutAnyOrigin](unsafe_from_address=Int(ctx.overlay_buf_ptr))
+        var src = Pointer[UIPrimitive, ImmAnyOrigin](unsafe_from_address=Int(ctx.overlay_buf_ptr))
         var to_copy = min(ctx.overlay_count, max(ctx.out_cap - ctx.prim_count, 0))
         for i in range(to_copy):
             dst[unsafe_offset=ctx.prim_count + i] = src[unsafe_offset=i]
@@ -238,7 +239,7 @@ def ui_measure_text_ctx(ctx: UiContext, text: String, font_size: Float32) -> Flo
 
 
 @always_inline
-def ui_measure_bytes_ctx(ctx: UiContext, bytes_ptr: Pointer[UInt8, ImmutAnyOrigin], length: Int, font_size: Float32) -> Float32:
+def ui_measure_bytes_ctx(ctx: UiContext, bytes_ptr: Pointer[UInt8, ImmAnyOrigin], length: Int, font_size: Float32) -> Float32:
     return ui_measure_bytes_px_ex(bytes_ptr, length, font_size, ctx.font_metrics)
 
 
@@ -252,7 +253,7 @@ def ui_emit_text_ctx(mut ctx: UiContext, x: Float32, y: Float32, text: String, f
     return ui_emit_text_ex(Pointer[UIPrimitive, MutUntrackedOrigin](unsafe_from_address=Int(ctx.out_prims_ptr)), ctx.prim_count, ctx.out_cap, x, y, text, font_size, color, clip_r.x, clip_r.y, clip_r.x1(), clip_r.y1(), ctx.font_metrics)
 
 
-def ui_emit_bytes_ctx(mut ctx: UiContext, x: Float32, y: Float32, bytes_ptr: Pointer[UInt8, ImmutAnyOrigin], length: Int, font_size: Float32, color: UInt32, clip_r: UiRect) -> Int:
+def ui_emit_bytes_ctx(mut ctx: UiContext, x: Float32, y: Float32, bytes_ptr: Pointer[UInt8, ImmAnyOrigin], length: Int, font_size: Float32, color: UInt32, clip_r: UiRect) -> Int:
     if ctx.in_overlay:
         if ctx.overlay_buf_ptr == 0:
             return 0

@@ -142,7 +142,7 @@ def ui_slider_f32(
     var num_buf = StaticTuple[UInt8, 32](fill=0)
     var np = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(Pointer(to=num_buf)))
     var n_len = ui_format_f32_into(value, decimals, np, 31)
-    var im_np = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=Int(Pointer(to=num_buf)))
+    var im_np = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(Pointer(to=num_buf)))
     var nw = ui_measure_bytes_ctx(ctx, im_np, n_len, ctx.theme.font_sm)
     var nx = max(track_x + track_w + gap, rect.x1() - nw)
     var ty = rect.y + (rect.h - ctx.theme.font_sm) * 0.5

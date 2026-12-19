@@ -1,6 +1,6 @@
 # Stolas Technical Architecture
 
-Stolas provides a modular, zero-bloat foundation for native Mojo 1.2 and C11 applications. Consumers include only the C11 translation units and Mojo/Slang artifacts they need.
+Stolas provides a modular, zero-bloat foundation for native Mojo 1.3 and C11 applications. Consumers include only the C11 translation units and Mojo/Slang artifacts they need.
 
 ## 1. C11 PAL Layer (`pal/`)
 

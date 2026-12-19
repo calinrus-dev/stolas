@@ -123,7 +123,7 @@ def ui_format_f32_into(val: Float32, decimals: Int, out_buf: Pointer[UInt8, MutU
     return pos
 
 
-def ui_parse_f32_bytes(ptr: Pointer[UInt8, ImmutAnyOrigin], length: Int, mut out_val: Float32) -> Bool:
+def ui_parse_f32_bytes(ptr: Pointer[UInt8, ImmAnyOrigin], length: Int, mut out_val: Float32) -> Bool:
     var i = 0
     while i < length and ptr[unsafe_offset=i] == 32:
         i += 1
@@ -164,7 +164,7 @@ struct TextEditState(Copyable, Movable):
         self.length = 0; self.cursor = 0; self.owner_id = 0
         self.active = False; self.changed = False; self.committed = False; self.cancelled = False
 
-    def begin(mut self, owner_id: UInt64, init_ptr: Pointer[UInt8, ImmutAnyOrigin], init_len: Int):
+    def begin(mut self, owner_id: UInt64, init_ptr: Pointer[UInt8, ImmAnyOrigin], init_len: Int):
         var n = min(max(init_len, 0), UI_TEXT_CAP - 1)
         for i in range(n):
             self.buf[i] = init_ptr[unsafe_offset=i]
@@ -205,7 +205,7 @@ struct TextEditState(Copyable, Movable):
         self.length -= 1; self.buf[Int(self.length)] = 0; self.changed = True
 
     def parse_f32(self, mut out_val: Float32) -> Bool:
-        return ui_parse_f32_bytes(Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=Int(Pointer(to=self.buf))), Int(self.length), out_val)
+        return ui_parse_f32_bytes(Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(Pointer(to=self.buf))), Int(self.length), out_val)
 
 
 struct UiInputState(Copyable, Movable):
@@ -274,7 +274,7 @@ struct UiInputState(Copyable, Movable):
 
 
 def ui_input_begin_frame(
-    mut inp: UiInputState, events_ptr: Optional[Pointer[UiInputEvent, ImmutAnyOrigin]],
+    mut inp: UiInputState, events_ptr: Optional[Pointer[UiInputEvent, ImmAnyOrigin]],
     event_count: Int, time_seconds: Float32, modifiers: UInt32 = 0,
 ):
     inp.hot_id = 0; inp.hover_consumed = False; inp.keyboard_consumed = False

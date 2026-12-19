@@ -31,7 +31,7 @@ def _hex_nibble(ch: UInt8) -> Int:
     return -1
 
 
-def ui_parse_hex_color(ptr: Pointer[UInt8, ImmutAnyOrigin], length: Int, mut out_rgba8: UInt32) -> Bool:
+def ui_parse_hex_color(ptr: Pointer[UInt8, ImmAnyOrigin], length: Int, mut out_rgba8: UInt32) -> Bool:
     """Parses '#RRGGBB' or 'RRGGBB' (optional leading/trailing spaces) into packed RGBA8."""
     var i = 0
     while i < length and ptr[unsafe_offset=i] == 32:

@@ -385,7 +385,7 @@ def ui_float_scrubber(
         text_x += lw + ctx.theme.pad_xs
 
     if is_editing:
-        var bp = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=Int(Pointer(to=ctx.input.text_edit.buf)))
+        var bp = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(Pointer(to=ctx.input.text_edit.buf)))
         _ = ui_emit_bytes_ctx(ctx, text_x, ty, bp, Int(ctx.input.text_edit.length), fs, ctx.theme.text_primary, cl)
         var caret_x = text_x + ui_measure_bytes_ctx(ctx, bp, Int(ctx.input.text_edit.cursor), fs)
         ui_push_prim(ctx, UIPrimitive.panel_clipped(caret_x, ty, caret_x + 1.5, ty + fs, cl.x, cl.y, cl.x1(), cl.y1(), ctx.theme.border_focus, 0, 0, 0))
@@ -393,7 +393,7 @@ def ui_float_scrubber(
         var num_buf = StaticTuple[UInt8, 32](fill=0)
         var np = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(Pointer(to=num_buf)))
         var n_len = ui_format_f32_into(value, decimals, np, 31)
-        var im_np = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=Int(Pointer(to=num_buf)))
+        var im_np = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(Pointer(to=num_buf)))
         var nw = ui_measure_bytes_ctx(ctx, im_np, n_len, fs)
         var nx = max(text_x, rect.x1() - ctx.theme.pad_xs - nw)
         _ = ui_emit_bytes_ctx(ctx, nx, ty, im_np, n_len, fs, ctx.theme.text_primary, cl)
@@ -468,7 +468,7 @@ def ui_text_input(
         ctx.input.cursor_shape = UI_CURSOR_TEXT
         if ctx.input.mouse_pressed(UI_BTN_LEFT) and not is_focused:
             ctx.input.focused_id = id
-            var im_p = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=Int(buf_ptr))
+            var im_p = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(buf_ptr))
             ctx.input.text_edit.begin(id, im_p, Int(buf_len))
             is_focused = True
 
@@ -504,12 +504,12 @@ def ui_text_input(
     var ty = rect.y + (rect.h - fs) * 0.5
     var cl = ctx.clip.current().intersect(rect.inset_xy(ctx.theme.pad_xs, 0.0))
     if is_focused:
-        var bp = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=Int(Pointer(to=ctx.input.text_edit.buf)))
+        var bp = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(Pointer(to=ctx.input.text_edit.buf)))
         _ = ui_emit_bytes_ctx(ctx, tx, ty, bp, Int(ctx.input.text_edit.length), fs, ctx.theme.text_primary, cl)
         var cx = tx + ui_measure_bytes_ctx(ctx, bp, Int(ctx.input.text_edit.cursor), fs)
         ui_push_prim(ctx, UIPrimitive.panel_clipped(cx, ty, cx + 1.5, ty + fs, cl.x, cl.y, cl.x1(), cl.y1(), ctx.theme.border_focus, 0, 0, 0))
     elif buf_len > 0:
-        var im_p = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=Int(buf_ptr))
+        var im_p = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(buf_ptr))
         _ = ui_emit_bytes_ctx(ctx, tx, ty, im_p, Int(buf_len), fs, ctx.theme.text_primary, cl)
     elif len(placeholder.as_bytes()) > 0:
         _ = ui_emit_text_ctx(ctx, tx, ty, placeholder, fs, ctx.theme.text_muted, cl)
@@ -519,7 +519,7 @@ def ui_text_input(
 def ui_tree_row(
     mut ctx: UiContext, id: UInt64, rect: UiRect, depth: Int,
     has_children: Bool, expanded: Bool, selected: Bool,
-    icon_id: UInt32, label: StringSlice, badge: StringSlice = "",
+    icon_id: UInt32, label: StringSpan, badge: StringSpan = "",
     trailing_icon: UInt32 = 0, dimmed: Bool = False,
 ) -> UiTreeRowResult:
     """Hierarchy row: neutral hover, accent-tinted selection with leading indicator, optional trailing toggle icon."""
@@ -585,7 +585,7 @@ def ui_tree_row(
     var badge_w: Float32 = 0.0
     var bb = badge.as_bytes()
     if len(bb) > 0:
-        var bp = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=Int(bb.unsafe_ptr()))
+        var bp = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(bb.unsafe_ptr()))
         var bw_t = ui_measure_bytes_ctx(ctx, bp, len(bb), ctx.theme.font_sm)
         badge_w = bw_t + ctx.theme.pad_sm * 2.0
         var br = UiRect(right_x - badge_w - ctx.theme.pad_xs, rect.y + 3.0, badge_w, max(rect.h - 6.0, Float32(10.0)))
@@ -600,7 +600,7 @@ def ui_tree_row(
         var lr = UiRect(cx, rect.y, lbl_w, rect.h)
         var ty = lr.y + (lr.h - ctx.theme.font_sm) * 0.5
         var lcl = ctx.clip.current().intersect(lr)
-        var lp = Pointer[UInt8, ImmutAnyOrigin](unsafe_from_address=Int(lb.unsafe_ptr()))
+        var lp = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(lb.unsafe_ptr()))
         _ = ui_emit_bytes_ctx(ctx, lr.x, ty, lp, len(lb), ctx.theme.font_sm, fg, lcl)
     return res
 
