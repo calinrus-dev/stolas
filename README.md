@@ -1,6 +1,6 @@
 # Stolas
 
-Stolas provides the C platform code used by [Phoenix](https://github.com/calinrus-dev/phoenix) and [Malphas Engine](https://github.com/calinrus-dev/malphas-engine). Applications can compile individual modules for jobs, memory, I/O or windowing. The [Mojo UI library](src/ui/) is a separate package.
+Stolas provides the C platform code used by [Phoenix](https://github.com/calinrus-dev/phoenix) and [Malphas](https://github.com/calinrus-dev/malphas). Applications can compile individual modules for jobs, memory, I/O or windowing. The [Mojo UI library](src/ui/) is a separate package.
 
 ## A job pool regression
 
