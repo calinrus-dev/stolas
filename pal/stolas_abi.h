@@ -61,6 +61,7 @@ extern "C" {
 #define STOLAS_KEY_F1        13u
 #define STOLAS_KEY_F11       14u
 #define STOLAS_KEY_F12       15u
+#define STOLAS_KEY_F5        16u
 
 /* Modifier bitmask */
 #define STOLAS_MOD_SHIFT 1u

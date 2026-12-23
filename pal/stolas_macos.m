@@ -60,6 +60,7 @@ static uint32_t stolas_macos_keycode(unsigned short kc, NSString* chars) {
         case 115: return STOLAS_KEY_HOME;
         case 119: return STOLAS_KEY_END;
         case 122: return STOLAS_KEY_F1;
+        case 96:  return STOLAS_KEY_F5;
         case 103: return STOLAS_KEY_F11;
         case 111: return STOLAS_KEY_F12;
         default: break;

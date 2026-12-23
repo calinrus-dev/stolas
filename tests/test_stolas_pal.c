@@ -69,6 +69,7 @@ int main(void) {
         return 1;
     }
     if (stolas_evdev_to_key(1u) != STOLAS_KEY_ESC ||
+        stolas_evdev_to_key(63u) != STOLAS_KEY_F5 ||
         stolas_evdev_to_ascii(30u, 0u) != 'a' ||
         stolas_evdev_to_ascii(30u, 1u) != 'A' ||
         stolas_evdev_mod_bit(29u) != STOLAS_MOD_CTRL) {
