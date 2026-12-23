@@ -43,6 +43,7 @@ extern "C" {
 #define STOLAS_EVENT_TEXT_CHAR      5u
 #define STOLAS_EVENT_POINTER_SCROLL 6u
 #define STOLAS_EVENT_KEY_UP         7u
+#define STOLAS_EVENT_FOCUS_LOST     8u /* Release held keys and buttons: their own events went elsewhere */
 
 /* Normalized cross-platform key codes (letters use ASCII 'A'..'Z', digits '0'..'9') */
 #define STOLAS_KEY_NONE      0u

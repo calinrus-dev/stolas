@@ -25,6 +25,7 @@ typedef struct StolasMacosWindow {
     uint32_t cursor_shape;
     uint32_t resized;
     uint32_t closed;
+    uint32_t focus_lost;
 } StolasMacosWindow;
 
 int32_t  stolas_macos_open(StolasMacosWindow* out_win, uint32_t width, uint32_t height, const char* title);

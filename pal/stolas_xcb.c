@@ -104,7 +104,7 @@ int32_t stolas_xcb_window_create(StolasXcbWindow* w, uint32_t width, uint32_t he
     const uint32_t event_mask = 0x00008000u /* EXPOSE */ | 0x00000004u /* BTN_PRESS */ |
                                 0x00000008u /* BTN_REL */ | 0x00000040u /* PTR_MOTION */ |
                                 0x00000001u /* KEY_PRESS */ | 0x00000002u /* KEY_RELEASE */ |
-                                0x00020000u /* STRUCTURE */;
+                                0x00020000u /* STRUCTURE */ | 0x00200000u /* FOCUS_CHANGE */;
     const uint32_t vals[2] = { scr->black_pixel, event_mask };
     fn_create(w->conn, 0u /* COPY_FROM_PARENT */, w->win, scr->root,
               0, 0, (uint16_t)width, (uint16_t)height, 0u,
@@ -201,6 +201,11 @@ uint32_t stolas_xcb_drain_events(
         } else if (kind == 12u /* EXPOSE */) {
             if (out_events && ev_count < max_events) {
                 out_events[ev_count++] = (StolasInputEvent){ STOLAS_EVENT_RESIZE, 0u, (float)w->width, (float)w->height };
+            }
+        } else if (kind == 10u /* FOCUS_OUT */) {
+            w->key_modifiers = 0u;
+            if (out_events && ev_count < max_events) {
+                out_events[ev_count++] = (StolasInputEvent){ STOLAS_EVENT_FOCUS_LOST, 0u, w->mouse_x, w->mouse_y };
             }
         } else if (kind == 6u /* MOTION_NOTIFY */) {
             const xcb_pointer_event_t* pe = (const xcb_pointer_event_t*)ev;
