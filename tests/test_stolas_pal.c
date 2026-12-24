@@ -62,6 +62,38 @@ static void producer_fn(void* arg) {
 }
 #endif
 
+#if defined(__linux__)
+/* W and F5 go down, then another window takes the focus. */
+static const uint8_t g_x11_queue[3][2] = { { 2u, 25u }, { 2u, 71u }, { 10u, 0u } };
+static uint32_t g_x11_next;
+
+static xcb_generic_event_t* next_x11_event(xcb_connection_t* conn) {
+    (void)conn;
+    if (g_x11_next == 3u) return NULL;
+    xcb_generic_event_t* ev = (xcb_generic_event_t*)calloc(1u, sizeof(xcb_generic_event_t));
+    if (!ev) abort();
+    memcpy(ev, g_x11_queue[g_x11_next++], 2u); /* Event type and key code */
+    return ev;
+}
+
+static int test_x11_keys_and_focus(void) {
+    static const uint32_t want[4][2] = {
+        { STOLAS_EVENT_KEY, 'W' }, { STOLAS_EVENT_TEXT_CHAR, 'w' }, { STOLAS_EVENT_KEY, STOLAS_KEY_F5 },
+        { STOLAS_EVENT_FOCUS_LOST, 0u },
+    };
+    StolasInputEvent got[8];
+    StolasXcbWindow w;
+    memset(&w, 0, sizeof(w));
+    w.conn = (xcb_connection_t*)&g_x11_next;
+    w.poll_for_event = next_x11_event;
+    if (stolas_xcb_drain_events(&w, got, 8u, NULL, NULL) != 4u) return 1;
+    for (uint32_t i = 0u; i < 4u; ++i) {
+        if (got[i].kind != want[i][0] || got[i].code != want[i][1]) return 1;
+    }
+    return 0;
+}
+#endif
+
 int main(void) {
     /* 1. ABI & Key translation */
     if (sizeof(StolasInputEvent) != 16u || sizeof(StolasUIPrimitive) != 64u || sizeof(StolasUIPushGPU) != 32u) {
@@ -75,6 +107,9 @@ int main(void) {
         fprintf(stderr, "FAIL: evdev key translation\n");
         return 1;
     }
+#if defined(__linux__)
+    if (test_x11_keys_and_focus() != 0) { fprintf(stderr, "FAIL: X11 keys and focus\n"); return 1; }
+#endif
 
     /* 2. KGEN aligned alloc + CoW buffer + DLPack v1.0 */
     void* km = KGEN_CompilerRT_AlignedAlloc(64u, 4096u);

@@ -14,6 +14,10 @@
     (void)notification;
     if (self.owner) self.owner->closed = 1u;
 }
+- (void)windowDidResignKey:(NSNotification*)notification {
+    (void)notification;
+    if (self.owner) self.owner->focus_lost = 1u;
+}
 - (void)windowDidResize:(NSNotification*)notification {
     (void)notification;
     if (!self.owner || !self.owner->ns_window) return;
@@ -60,6 +64,7 @@ static uint32_t stolas_macos_keycode(unsigned short kc, NSString* chars) {
         case 115: return STOLAS_KEY_HOME;
         case 119: return STOLAS_KEY_END;
         case 122: return STOLAS_KEY_F1;
+        case 96:  return STOLAS_KEY_F5;
         case 103: return STOLAS_KEY_F11;
         case 111: return STOLAS_KEY_F12;
         default: break;
@@ -201,6 +206,11 @@ uint32_t stolas_macos_drain_events(
             [NSApp sendEvent:ev];
         }
         [NSApp updateWindows];
+    }
+    if (win->focus_lost && out_events && count < max_events) {
+        win->focus_lost = 0u;
+        win->key_modifiers = 0u;
+        out_events[count++] = (StolasInputEvent){ STOLAS_EVENT_FOCUS_LOST, 0u, win->mouse_x, win->mouse_y };
     }
     if (out_resized) { *out_resized = win->resized; win->resized = 0u; }
     if (out_closed)  { *out_closed  = win->closed; }

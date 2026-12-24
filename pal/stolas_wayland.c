@@ -417,6 +417,7 @@ static void on_kbd_enter(void* d, struct wl_keyboard* k, uint32_t s, struct wl_s
 static void on_kbd_leave(void* d, struct wl_keyboard* k, uint32_t s, struct wl_surface* sf) {
     (void)k; (void)s; (void)sf;
     PalWlImpl* w = (PalWlImpl*)d; w->mods = 0u; w->pub->key_modifiers = 0u;
+    wl_push_ev(w, STOLAS_EVENT_FOCUS_LOST, 0u, w->pub->mouse_x, w->pub->mouse_y);
 }
 static void on_kbd_key(void* d, struct wl_keyboard* k, uint32_t s, uint32_t t, uint32_t key, uint32_t state) {
     (void)k; (void)s; (void)t;

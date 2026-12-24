@@ -53,6 +53,7 @@ static inline uint32_t stolas_evdev_to_key(uint32_t evdev) {
         case 50u:  return 'M';
         case 57u:  return STOLAS_KEY_SPACE;
         case 59u:  return STOLAS_KEY_F1;
+        case 63u:  return STOLAS_KEY_F5;
         case 87u:  return STOLAS_KEY_F11;
         case 88u:  return STOLAS_KEY_F12;
         case 96u:  return STOLAS_KEY_ENTER;
