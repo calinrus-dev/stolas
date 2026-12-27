@@ -66,6 +66,11 @@ typedef struct xcb_query_pointer_reply_t {
 #define XI_QUERY_VERSION      47u
 #define XI_RAW_MOTION         17u
 #define XI_ALL_MASTER_DEVICES 1u
+#define XKB_USE_EXTENSION     0u
+#define XKB_SELECT_EVENTS     1u
+#define XKB_GET_MAP           8u
+#define XKB_USE_CORE_KBD      0x0100u
+#define XKB_TYPES_AND_SYMS    3u
 
 /* StolasXcbCapture.raw_holds */
 #define XCB_RAW_POSITIONS 0u
@@ -112,25 +117,38 @@ static uint32_t xcb_create_hidden_cursor(StolasXcbWindow* w, PFN_xcb_generate_id
 }
 
 static xcb_extension_t g_xinput = { "XInputExtension", 0 };
+static xcb_extension_t g_xkb    = { "XKEYBOARD", 0 };
 
-/* Built by hand because some distributions package libxcb-xinput apart from libxcb. libxcb fills in the first word and
- * keeps the two vectors in front of ours for itself. */
-static uint32_t xi_request(StolasXcbWindow* w, uint8_t opcode, uint32_t* words, size_t size, uint8_t isvoid) {
-    const xcb_protocol_request_t req = { 1u, &g_xinput, opcode, isvoid };
+/* What the server answers about an extension, or NULL if it does not have it. */
+static const uint8_t* xcb_find_ext(StolasXcbWindow* w, xcb_extension_t* ext) {
+    PFN_xcb_get_extension_data fn_ext_data = NULL;
+    LOAD_XCB_SYM(fn_ext_data, w->lib, "xcb_get_extension_data");
+    const uint8_t* reply = fn_ext_data(w->conn, ext);
+    return (reply && reply[8] /* present */) ? reply : NULL;
+}
+
+/* Built by hand because some distributions package libxcb-xinput and libxcb-xkb apart from libxcb. libxcb fills in the first
+ * word and keeps the two vectors in front of ours for itself. */
+static uint32_t xcb_ext_request(
+    StolasXcbWindow* w, xcb_extension_t* ext, uint8_t opcode, uint32_t* words, size_t size, uint8_t isvoid
+) {
+    const xcb_protocol_request_t req = { 1u, ext, opcode, isvoid };
     struct iovec vec[3];
     vec[2].iov_base = words;
     vec[2].iov_len  = size;
     return w->capture.send_request(w->conn, 0, &vec[2], &req);
 }
 
+static void* xcb_ext_ask(StolasXcbWindow* w, xcb_extension_t* ext, uint8_t opcode, uint32_t* words, size_t size) {
+    return w->wait_for_reply(w->conn, xcb_ext_request(w, ext, opcode, words, size, 0u), NULL);
+}
+
 /* The opcode of XInput, or 0 below version 2.1, where a grab hides raw motion from everyone. */
 static uint32_t xi_find_raw_motion(StolasXcbWindow* w) {
-    PFN_xcb_get_extension_data fn_ext_data = NULL;
-    LOAD_XCB_SYM(fn_ext_data, w->lib, "xcb_get_extension_data");
-    const uint8_t* ext = fn_ext_data(w->conn, &g_xinput);
-    if (!ext || ext[8] == 0u /* present */) return 0u;
+    const uint8_t* ext = xcb_find_ext(w, &g_xinput);
+    if (!ext) return 0u;
     uint32_t version[2] = { 0u, 2u | (1u << 16) };
-    uint16_t* reply = (uint16_t*)w->wait_for_reply(w->conn, xi_request(w, XI_QUERY_VERSION, version, sizeof(version), 0u), NULL);
+    uint16_t* reply = (uint16_t*)xcb_ext_ask(w, &g_xinput, XI_QUERY_VERSION, version, sizeof(version));
     const int found = reply && ((uint32_t)reply[4] << 8 | reply[5]) >= 0x0201u;
     free(reply);
     return found ? ext[9] /* major_opcode */ : 0u;
@@ -138,7 +156,66 @@ static uint32_t xi_find_raw_motion(StolasXcbWindow* w) {
 
 static void xi_select_raw_motion(StolasXcbWindow* w, uint32_t on) {
     uint32_t select[5] = { 0u, w->root, 1u /* masks */, XI_ALL_MASTER_DEVICES | (1u << 16) /* words */, on << XI_RAW_MOTION };
-    (void)xi_request(w, XI_SELECT_EVENTS, select, sizeof(select), 1u);
+    (void)xcb_ext_request(w, &g_xinput, XI_SELECT_EVENTS, select, sizeof(select), 1u);
+}
+
+/* =========================================================================
+ * Keyboard Layout
+ * ========================================================================= */
+
+/* From here on the state of a key event has the layout in bits 13 and 14, and the server reports when the map changes. */
+static void xkb_init(StolasXcbWindow* w) {
+    const uint8_t* ext = xcb_find_ext(w, &g_xkb);
+    if (!ext) return;
+    uint32_t version[2] = { 0u, 1u };
+    uint8_t* reply = (uint8_t*)xcb_ext_ask(w, &g_xkb, XKB_USE_EXTENSION, version, sizeof(version));
+    if (reply && reply[1] /* supported */) {
+        uint32_t select[4] = {
+            0u, XKB_USE_CORE_KBD | (3u << 16) /* NEW_KEYBOARD | MAP */, 1u << 16 /* all of NEW_KEYBOARD */,
+            XKB_TYPES_AND_SYMS | (XKB_TYPES_AND_SYMS << 16)
+        };
+        (void)xcb_ext_request(w, &g_xkb, XKB_SELECT_EVENTS, select, sizeof(select), 1u);
+        w->keyboard.xkb_event = ext[10] /* first_event */;
+        w->keyboard.stale     = 1u;
+    }
+    free(reply);
+}
+
+/* The reply to XkbGetMap for the layout of the user, or NULL without XKEYBOARD. */
+static const uint8_t* xkb_current_map(StolasXcbWindow* w) {
+    StolasXcbKeyboard* kb = &w->keyboard;
+    if (kb->stale) {
+        uint32_t get_map[7] = { 0u, XKB_USE_CORE_KBD | (XKB_TYPES_AND_SYMS << 16) };
+        free(kb->map);
+        kb->map   = (uint8_t*)xcb_ext_ask(w, &g_xkb, XKB_GET_MAP, get_map, sizeof(get_map));
+        kb->stale = 0u;
+    }
+    return kb->map;
+}
+
+/* A key type takes 8 bytes, 8 for each entry and in some 4 more for the modifiers that the entry preserves. */
+static const uint8_t* xkb_skip_types(const uint8_t* type, uint32_t count) {
+    for (; count > 0u; --count) type += 8u + type[5] /* entries */ * (type[6] /* with preserve */ ? 12u : 8u);
+    return type;
+}
+
+/* The keysym of a key for the layout and the modifiers in the state of its event, or 0. */
+static uint32_t xkb_find_keysym(const uint8_t* map, uint32_t keycode, uint32_t state) {
+    const uint8_t* types = map + 40;
+    const uint8_t* key   = xkb_skip_types(types, map[15] /* nTypes */);
+    const uint32_t first = map[17] /* firstKeySym */;
+    if (keycode < first || keycode >= first + map[20] /* nKeySyms */) return 0u;
+    for (uint32_t i = first; i < keycode; ++i) key += 8u + 4u * ((const uint16_t*)key)[3] /* keysyms */;
+    const uint32_t layouts = key[4] & 0x0Fu;
+    if (layouts == 0u) return 0u;
+    const uint32_t layout = ((state >> 13) & 3u) % layouts;
+    const uint8_t* type   = xkb_skip_types(types, key[layout]);
+    uint32_t level = 0u;
+    for (uint32_t i = 0u; i < type[5]; ++i) {
+        const uint8_t* entry = type + 8u + 8u * i;
+        if (entry[0] /* active */ && entry[1] == (state & type[0])) level = entry[2];
+    }
+    return ((const uint32_t*)key)[2u + layout * key[5] /* levels */ + level];
 }
 
 int32_t stolas_xcb_window_create(StolasXcbWindow* w, uint32_t width, uint32_t height, const char* title) {
@@ -279,6 +356,7 @@ int32_t stolas_xcb_window_create(StolasXcbWindow* w, uint32_t width, uint32_t he
     }
     w->cursors[XCB_CURSOR_HIDDEN] = xcb_create_hidden_cursor(w, fn_gen_id);
     w->capture.xi_opcode = xi_find_raw_motion(w);
+    xkb_init(w);
 
     w->flush(w->conn);
     w->fd     = (int32_t)fn_get_fd(w->conn);
@@ -501,8 +579,9 @@ uint32_t stolas_xcb_drain_events(
         } else if (kind == 9u /* FOCUS_IN */) {
             w->focus_lost = 0u;
         } else if (kind == 10u /* FOCUS_OUT */) {
-            w->key_modifiers = 0u;
-            w->focus_lost    = 1u;
+            w->key_modifiers     = 0u;
+            w->focus_lost        = 1u;
+            w->keyboard.dead_key = 0u;
             if (w->pointer_captured) xcb_release_pointer(w);
             if (out_events && ev_count < max_events) {
                 out_events[ev_count++] = (StolasInputEvent){ STOLAS_EVENT_FOCUS_LOST, 0u, w->mouse_x, w->mouse_y };
@@ -558,13 +637,18 @@ uint32_t stolas_xcb_drain_events(
                 const uint32_t ek = (kind == 2u) ? STOLAS_EVENT_KEY : STOLAS_EVENT_KEY_UP;
                 out_events[ev_count++] = (StolasInputEvent){ ek, mkey, w->mouse_x, w->mouse_y };
             }
-            if (kind == 2u && out_events && ev_count < max_events &&
-                (mods & (STOLAS_MOD_CTRL | STOLAS_MOD_ALT)) == 0u) {
-                const uint32_t ch = stolas_evdev_to_ascii(evdev, (mods & STOLAS_MOD_SHIFT) ? 1u : 0u);
-                if (ch >= 32u && ch <= 126u) {
-                    out_events[ev_count++] = (StolasInputEvent){ STOLAS_EVENT_TEXT_CHAR, ch, w->mouse_x, w->mouse_y };
+            if (kind == 2u) {
+                const uint8_t* map = xkb_current_map(w);
+                const uint32_t sym = map ? xkb_find_keysym(map, ke->detail, ke->state)
+                                         : stolas_evdev_to_ascii(evdev, mods & STOLAS_MOD_SHIFT); /* US legends */
+                uint32_t text[2];
+                const uint32_t n = stolas_keysym_to_text(sym, mods, &w->keyboard.dead_key, text);
+                for (uint32_t i = 0u; i < n && out_events && ev_count < max_events; ++i) {
+                    out_events[ev_count++] = (StolasInputEvent){ STOLAS_EVENT_TEXT_CHAR, text[i], w->mouse_x, w->mouse_y };
                 }
             }
+        } else if (w->keyboard.xkb_event != 0u && kind == w->keyboard.xkb_event) {
+            w->keyboard.stale = 1u;
         }
         free(ev);
     }
@@ -590,6 +674,7 @@ void stolas_xcb_window_destroy(StolasXcbWindow* w) {
     }
     if (w->conn && w->disconnect) w->disconnect(w->conn);
     if (w->lib) dlclose(w->lib);
+    free(w->keyboard.map);
     memset(w, 0, sizeof(*w));
     w->fd = -1;
 }

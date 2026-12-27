@@ -136,6 +136,14 @@ typedef struct StolasXcbCapture {
     uint32_t               raw_holds;    /* What the events so far showed that to be */
 } StolasXcbCapture;
 
+/* Keyboard layout, private to stolas_xcb.c */
+typedef struct StolasXcbKeyboard {
+    uint32_t xkb_event; /* Type of the events of XKEYBOARD, or 0 without it: then keys type their US legends */
+    uint32_t stale;     /* The map changed, or was never read */
+    uint32_t dead_key;  /* Keysym that waits for a letter, or 0 */
+    uint8_t* map;       /* Reply to XkbGetMap */
+} StolasXcbKeyboard;
+
 typedef struct StolasXcbWindow {
     void*                  lib;
     xcb_connection_t*      conn;
@@ -164,6 +172,7 @@ typedef struct StolasXcbWindow {
     PFN_xcb_send_event     send_event;
     PFN_xcb_get_property   get_property;
     StolasXcbCapture       capture;
+    StolasXcbKeyboard      keyboard;
 } StolasXcbWindow;
 
 int32_t  stolas_xcb_window_create(StolasXcbWindow* w, uint32_t width, uint32_t height, const char* title);

@@ -1,5 +1,6 @@
 from std.sys import size_of
 from std.utils import StaticTuple
+from ui.utf8 import utf8_fit, utf8_is_tail
 
 # Binary-identical 16B input event & normalized key/modifier constants.
 comptime UI_EVENT_NONE: UInt32 = 0
@@ -51,6 +52,12 @@ struct UiInputEvent(TrivialRegisterPassable):
     var code: UInt32
     var x: Float32
     var y: Float32
+
+
+@always_inline
+def ui_is_text_code(code: UInt32) -> Bool:
+    """Whether UI_EVENT_TEXT_CHAR inserts a codepoint: printable ASCII and Latin-1."""
+    return (code >= 32 and code <= 126) or (code >= 0xA0 and code <= 0xFF)
 
 
 @always_inline
@@ -150,6 +157,7 @@ def ui_parse_f32_bytes(ptr: Pointer[UInt8, ImmAnyOrigin], length: Int, mut out_v
 
 
 struct TextEditState(Copyable, Movable):
+    """UTF-8 text with a cursor. `length` and `cursor` count bytes, and the cursor is never inside of a codepoint."""
     var buf: StaticTuple[UInt8, UI_TEXT_CAP]
     var length: Int32
     var cursor: Int32
@@ -165,7 +173,7 @@ struct TextEditState(Copyable, Movable):
         self.active = False; self.changed = False; self.committed = False; self.cancelled = False
 
     def begin(mut self, owner_id: UInt64, init_ptr: Pointer[UInt8, ImmAnyOrigin], init_len: Int):
-        var n = min(max(init_len, 0), UI_TEXT_CAP - 1)
+        var n = utf8_fit(init_ptr, max(init_len, 0), UI_TEXT_CAP - 1)
         for i in range(n):
             self.buf[i] = init_ptr[unsafe_offset=i]
         self.buf[n] = 0; self.length = Int32(n); self.cursor = Int32(n)
@@ -179,30 +187,50 @@ struct TextEditState(Copyable, Movable):
         self.owner_id = owner_id; self.active = True
         self.changed = False; self.committed = False; self.cancelled = False
 
+    def prev_cursor(self) -> Int:
+        """Start of the codepoint before the cursor."""
+        var i = max(Int(self.cursor) - 1, 0)
+        while i > 0 and utf8_is_tail(self.buf[i]):
+            i -= 1
+        return i
+
+    def next_cursor(self) -> Int:
+        """End of the codepoint after the cursor."""
+        var ln = Int(self.length); var i = min(Int(self.cursor) + 1, ln)
+        while i < ln and utf8_is_tail(self.buf[i]):
+            i += 1
+        return i
+
     def insert_char(mut self, ch: UInt8):
-        if ch < 32 or ch > 126 or Int(self.length) >= UI_TEXT_CAP - 1:
+        """Inserts a printable ASCII or Latin-1 codepoint, which takes one or two bytes."""
+        var size = Int(1) if ch < 128 else Int(2)
+        if not ui_is_text_code(UInt32(ch)) or Int(self.length) + size >= UI_TEXT_CAP:
             return
         var cur = Int(self.cursor); var i = Int(self.length)
         while i > cur:
-            self.buf[i] = self.buf[i - 1]; i -= 1
-        self.buf[cur] = ch; self.length += 1; self.cursor += 1
+            i -= 1; self.buf[i + size] = self.buf[i]
+        if size == 1:
+            self.buf[cur] = ch
+        else:
+            self.buf[cur] = 0xC0 | (ch >> 6); self.buf[cur + 1] = 0x80 | (ch & 0x3F)
+        self.length += Int32(size); self.cursor += Int32(size)
+        self.buf[Int(self.length)] = 0; self.changed = True
+
+    def _erase(mut self, start: Int, end: Int):
+        """Removes the bytes from `start` to `end` and leaves the cursor there."""
+        var size = end - start
+        if size <= 0:
+            return
+        for i in range(start, Int(self.length) - size):
+            self.buf[i] = self.buf[i + size]
+        self.length -= Int32(size); self.cursor = Int32(start)
         self.buf[Int(self.length)] = 0; self.changed = True
 
     def backspace(mut self):
-        var cur = Int(self.cursor)
-        if cur <= 0:
-            return
-        for i in range(cur - 1, Int(self.length) - 1):
-            self.buf[i] = self.buf[i + 1]
-        self.length -= 1; self.cursor -= 1; self.buf[Int(self.length)] = 0; self.changed = True
+        self._erase(self.prev_cursor(), Int(self.cursor))
 
     def delete_forward(mut self):
-        var cur = Int(self.cursor); var ln = Int(self.length)
-        if cur >= ln:
-            return
-        for i in range(cur, ln - 1):
-            self.buf[i] = self.buf[i + 1]
-        self.length -= 1; self.buf[Int(self.length)] = 0; self.changed = True
+        self._erase(Int(self.cursor), self.next_cursor())
 
     def parse_f32(self, mut out_val: Float32) -> Bool:
         return ui_parse_f32_bytes(Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(Pointer(to=self.buf))), Int(self.length), out_val)
@@ -238,7 +266,7 @@ struct UiInputState(Copyable, Movable):
     var drag_moved: Bool
     var keys_pressed: StaticTuple[UInt32, 16]
     var keys_pressed_count: Int32
-    var text_chars: StaticTuple[UInt8, 32]
+    var text_chars: StaticTuple[UInt8, 32]  # Codepoints up to U+00FF, one in each byte: not UTF-8
     var text_chars_count: Int32
     var edit_ops: StaticTuple[UInt32, 32]
     var edit_ops_count: Int32
@@ -319,7 +347,7 @@ def ui_input_begin_frame(
                 if Int(inp.edit_ops_count) < 32:
                     inp.edit_ops[Int(inp.edit_ops_count)] = ev.code & 0xFFFF; inp.edit_ops_count += 1
             elif ev.kind == UI_EVENT_TEXT_CHAR:
-                if ev.code >= 32 and ev.code <= 126:
+                if ui_is_text_code(ev.code):
                     if Int(inp.text_chars_count) < 32:
                         inp.text_chars[Int(inp.text_chars_count)] = UInt8(ev.code); inp.text_chars_count += 1
                     if Int(inp.edit_ops_count) < 32:
@@ -341,8 +369,8 @@ def ui_input_process_text_edit(mut inp: UiInputState):
         var k = op & 0xFFFF
         if k == UI_KEY_BACKSPACE: inp.text_edit.backspace()
         elif k == UI_KEY_DELETE: inp.text_edit.delete_forward()
-        elif k == UI_KEY_LEFT and inp.text_edit.cursor > 0: inp.text_edit.cursor -= 1
-        elif k == UI_KEY_RIGHT and inp.text_edit.cursor < inp.text_edit.length: inp.text_edit.cursor += 1
+        elif k == UI_KEY_LEFT: inp.text_edit.cursor = Int32(inp.text_edit.prev_cursor())
+        elif k == UI_KEY_RIGHT: inp.text_edit.cursor = Int32(inp.text_edit.next_cursor())
         elif k == UI_KEY_HOME: inp.text_edit.cursor = 0
         elif k == UI_KEY_END: inp.text_edit.cursor = inp.text_edit.length
         elif k == UI_KEY_ENTER:

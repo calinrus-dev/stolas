@@ -1,7 +1,7 @@
 /*
- * Pointer capture and fullscreen of the X11 backend on a real server. A second connection plays the mouse through XTEST,
- * the other clients and the window manager. It takes the pointer and the focus, so the display is an argument and never
- * the one of the desktop by accident: verify_pal.py starts an Xvfb of 1280x800 for it.
+ * Pointer capture, fullscreen and text of the X11 backend on a real server. A second connection plays the mouse and the
+ * keyboard through XTEST, the other clients and the window manager. It takes the pointer and the focus, so the display is an
+ * argument and never the one of the desktop by accident: verify_pal.py starts an Xvfb of 1280x800 for it.
  */
 #include "stolas_xcb.c"
 
@@ -10,6 +10,7 @@
 typedef struct Seen {
     float    dx, dy;
     uint32_t buttons, focus_lost, resizes;
+    uint32_t text; /* The last codepoints, one in each byte */
 } Seen;
 
 static StolasXcbWindow        w;
@@ -53,7 +54,7 @@ static void sync_with(xcb_connection_t* conn) { free(ASK(conn, NULL, 43u, 0u)); 
 
 /* The server is done with both connections before each drain, and a drain can cause new events. */
 static Seen settle(void) {
-    Seen seen = { 0.0f, 0.0f, 0u, 0u, 0u };
+    Seen seen = { 0.0f, 0.0f, 0u, 0u, 0u, 0u };
     for (int round = 0; round < 4; ++round) {
         StolasInputEvent ev[64];
         sync_with(g_peer);
@@ -61,6 +62,7 @@ static Seen settle(void) {
         const uint32_t n = stolas_xcb_drain_events(&w, ev, 64u, NULL, NULL);
         for (uint32_t i = 0u; i < n; ++i) {
             if (ev[i].kind == STOLAS_EVENT_POINTER_DELTA) { seen.dx += ev[i].x; seen.dy += ev[i].y; }
+            if (ev[i].kind == STOLAS_EVENT_TEXT_CHAR) seen.text = seen.text << 8 | ev[i].code;
             seen.buttons    += ev[i].kind == STOLAS_EVENT_POINTER_BTN;
             seen.focus_lost += ev[i].kind == STOLAS_EVENT_FOCUS_LOST;
             seen.resizes    += ev[i].kind == STOLAS_EVENT_RESIZE;
@@ -114,7 +116,7 @@ static void open_window(int raw) {
  * Tests
  * ========================================================================= */
 static void push_past_edges(int raw) {
-    Seen total = { 0.0f, 0.0f, 0u, 0u, 0u };
+    Seen total = { 0.0f, 0.0f, 0u, 0u, 0u, 0u };
     for (int i = 0; i < 100; ++i) {
         push(10, -3);
         const Seen step = settle();
@@ -158,7 +160,7 @@ static void test_capture(int raw) {
     place_window(-400, 100);
     const Seen pushed = settle();
     if (raw) expect("a window that moves", pushed, 0.0f, 0.0f);
-    Seen total = { 0.0f, 0.0f, 0u, 0u, 0u };
+    Seen total = { 0.0f, 0.0f, 0u, 0u, 0u, 0u };
     for (int i = 0; i < 30; ++i) {
         push(-10, 0);
         total.dx += settle().dx;
@@ -254,6 +256,51 @@ static void test_fullscreen(void) {
     stolas_xcb_window_destroy(&w);
 }
 
+static void press(uint32_t keycode, uint32_t down) {
+    PEER(&g_xtest, 2u, 0u, (down ? 2u : 3u) | keycode << 8, 0u, 0u, 0u, 0u, 0u, 0u, 0u);
+}
+
+/* The text that comes out of a key, with another one held down or 0. */
+static uint32_t type_key(uint32_t keycode, uint32_t held) {
+    if (held) press(held, 1u);
+    press(keycode, 1u);
+    press(keycode, 0u);
+    if (held) press(held, 0u);
+    return settle().text;
+}
+
+static void lock_layout(uint32_t layout) {
+    PEER(&g_xkb, 5u /* LatchLockState */, 0u, XKB_USE_CORE_KBD, 1u | layout << 8, 0u);
+}
+
+static void test_text(void) {
+    enum { KEY_CTRL = 37, KEY_A = 38, KEY_SEMICOLON = 47, KEY_QUOTE = 48, KEY_SHIFT = 50, KEY_NUM_LOCK = 77, KEY_KP_7 = 79 };
+    open_window(1);
+    g_mode = "text";
+    CHECK(type_key(KEY_SEMICOLON, 0u) == ';' && type_key(KEY_SEMICOLON, KEY_SHIFT) == ':');
+    CHECK(type_key(KEY_KP_7, 0u) == 0u);
+    CHECK(type_key(KEY_NUM_LOCK, 0u) == 0u && type_key(KEY_KP_7, 0u) == '7');
+
+    /* Another client adds a Spanish layout behind the US one: ntilde, Ntilde, dead_acute and dead_diaeresis */
+    PEER(NULL, 100u /* ChangeKeyboardMapping */, 2u << 8 /* keys */, KEY_SEMICOLON | 4u << 8 /* keysyms for each */,
+         ';', ':', 0xF1u, 0xD1u, '\'', '"', 0xFE51u, 0xFE57u);
+    CHECK(type_key(KEY_SEMICOLON, 0u) == ';');
+    free(ASK(g_peer, &g_xkb, XKB_USE_EXTENSION, 0u, 1u));
+    lock_layout(1u);
+    CHECK(type_key(KEY_SEMICOLON, 0u) == 0xF1u && type_key(KEY_SEMICOLON, KEY_SHIFT) == 0xD1u);
+    CHECK(type_key(KEY_SEMICOLON, KEY_CTRL) == 0u);
+    CHECK(type_key(KEY_QUOTE, 0u) == 0u && type_key(KEY_A, 0u) == 0xE1u);
+    CHECK(type_key(KEY_QUOTE, 0u) == 0u && type_key(KEY_A, KEY_SHIFT) == 0xC1u);
+    CHECK(type_key(KEY_QUOTE, 0u) == 0u);
+    set_focus(0u);
+    (void)settle();
+    set_focus(w.win);
+    CHECK(type_key(KEY_A, 0u) == 'a'); /* The accent did not wait in another window */
+    lock_layout(0u);
+    CHECK(type_key(KEY_SEMICOLON, 0u) == ';');
+    stolas_xcb_window_destroy(&w);
+}
+
 int main(int argc, char** argv) {
     if (argc != 2) { fprintf(stderr, "usage: %s DISPLAY\n", argv[0]); return 2; }
     (void)setenv("DISPLAY", argv[1], 1);
@@ -271,10 +318,11 @@ int main(int argc, char** argv) {
 
     test_capture(1);
     test_capture(0);
-    test_fullscreen();
+    test_text();
+    test_fullscreen(); /* Last, because it leaves the peer as the window manager */
     fn_disconnect(g_peer);
     dlclose(lib);
     if (g_fails != 0) return 1;
-    puts("PASS STOLAS_X11 | 1,000 px past the edge+focus loss+release+fullscreen on a live server OK");
+    puts("PASS STOLAS_X11 | 1,000 px past the edge+focus loss+release+fullscreen+text on a live server OK");
     return 0;
 }

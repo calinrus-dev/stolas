@@ -1,8 +1,11 @@
 from std.math import sqrt
 from std.utils import StaticTuple
+from ui.latin1 import GlyphStrokes, LATIN1_FIRST, LATIN1_LAST, latin1_base, latin1_compose
 from ui.primitive import UIPrimitive, f32_to_fp16
+from ui.utf8 import utf8_decode
 
-# Embedded 512x512 high-resolution SDF font (96 ASCII 32..126) & 48 single-stroke 32x32 technical icons.
+# Embedded 512x512 high-resolution SDF font & single-stroke 32x32 technical icons. Cells 0..94 are ASCII 32..126, 95 is the box
+# of missing glyphs, 96..152 are icons and 160..255 are Latin-1 U+00A0..U+00FF.
 # Zero FreeType deps; writes RGBA8 (R=G=B=A=sdf_u8) for median(r,g,b) shaders.
 comptime UI_ATLAS_W: Int = 512
 comptime UI_ATLAS_H: Int = 512
@@ -98,9 +101,10 @@ struct UiFontMetrics(Copyable, Movable):
 
     @always_inline
     def advance_norm(self, ch: Int) -> Float32:
+        """Advance of a codepoint. A `.mui` font only has those of ASCII, and Latin-1 takes them from `latin1_base`."""
         if not self.centered:
             return Float32(0.62)
-        var idx = ch - 32
+        var idx = latin1_base(ch) - 32
         if idx < 0 or idx >= 96:
             return Float32(0.54)
         var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=Int(Pointer(to=self.advances)))
@@ -269,9 +273,10 @@ def _write_cell_px(out_rgba: Pointer[UInt8, MutUntrackedOrigin], atlas_w: Int, c
     out_rgba[unsafe_offset=off + 2] = val; out_rgba[unsafe_offset=off + 3] = val
 
 
-def _rasterize_ascii_sdf_cell(out_rgba: Pointer[UInt8, MutUntrackedOrigin], atlas_w: Int, cell_idx: Int, mask: UInt64):
+def _rasterize_glyph_sdf_cell(out_rgba: Pointer[UInt8, MutUntrackedOrigin], atlas_w: Int, cell_idx: Int, mask: UInt64, extra: GlyphStrokes):
+    """Draws a 5x7 glyph on the rows of `extra`, and its strokes with it."""
     var cx = cell_idx & 15; var cy = cell_idx >> 4
-    if mask == 0:
+    if mask == 0 and extra.count == 0:
         for ly in range(UI_ATLAS_CELL):
             for lx in range(UI_ATLAS_CELL):
                 _write_cell_px(out_rgba, atlas_w, cx, cy, lx, ly, 0)
@@ -284,16 +289,16 @@ def _rasterize_ascii_sdf_cell(out_rgba: Pointer[UInt8, MutUntrackedOrigin], atla
         for c in range(5):
             if not _bit_on(mask, c, r):
                 continue
-            var x0 = Float32(3.5) + Float32(c) * Float32(2.25); var y0 = Float32(2.6) + Float32(r) * Float32(1.8)
+            var x0 = Float32(3.5) + Float32(c) * Float32(2.25); var y0 = extra.top + Float32(r) * extra.pitch
             var linked = False
             if _bit_on(mask, c + 1, r) and n_seg < 64:
                 seg_ax[n_seg] = x0; seg_ay[n_seg] = y0; seg_bx[n_seg] = x0 + 2.25; seg_by[n_seg] = y0; n_seg += 1; linked = True
             if _bit_on(mask, c, r + 1) and n_seg < 64:
-                seg_ax[n_seg] = x0; seg_ay[n_seg] = y0; seg_bx[n_seg] = x0; seg_by[n_seg] = y0 + 1.8; n_seg += 1; linked = True
+                seg_ax[n_seg] = x0; seg_ay[n_seg] = y0; seg_bx[n_seg] = x0; seg_by[n_seg] = y0 + extra.pitch; n_seg += 1; linked = True
             if _bit_on(mask, c + 1, r + 1) and not (_bit_on(mask, c + 1, r) and _bit_on(mask, c, r + 1)) and n_seg < 64:
-                seg_ax[n_seg] = x0; seg_ay[n_seg] = y0; seg_bx[n_seg] = x0 + 2.25; seg_by[n_seg] = y0 + 1.8; n_seg += 1; linked = True
+                seg_ax[n_seg] = x0; seg_ay[n_seg] = y0; seg_bx[n_seg] = x0 + 2.25; seg_by[n_seg] = y0 + extra.pitch; n_seg += 1; linked = True
             if _bit_on(mask, c - 1, r + 1) and not (_bit_on(mask, c - 1, r) and _bit_on(mask, c, r + 1)) and n_seg < 64:
-                seg_ax[n_seg] = x0; seg_ay[n_seg] = y0; seg_bx[n_seg] = x0 - 2.25; seg_by[n_seg] = y0 + 1.8; n_seg += 1; linked = True
+                seg_ax[n_seg] = x0; seg_ay[n_seg] = y0; seg_bx[n_seg] = x0 - 2.25; seg_by[n_seg] = y0 + extra.pitch; n_seg += 1; linked = True
             if not linked and n_dot < 35:
                 dot_x[n_dot] = x0; dot_y[n_dot] = y0; n_dot += 1
     for ly in range(UI_ATLAS_CELL):
@@ -306,7 +311,10 @@ def _rasterize_ascii_sdf_cell(out_rgba: Pointer[UInt8, MutUntrackedOrigin], atla
             for k in range(n_dot):
                 var dx = px - dot_x[k]; var dy = py - dot_y[k]
                 d = min(d, sqrt(dx * dx + dy * dy))
-            _write_cell_px(out_rgba, atlas_w, cx, cy, lx, ly, _sdf_to_u8(d - Float32(0.80)))
+            d -= Float32(0.80)
+            for s in range(extra.count):
+                d = min(d, _sd_seg(px, py, extra.ax[s], extra.ay[s], extra.bx[s], extra.by[s]) - extra.pen)
+            _write_cell_px(out_rgba, atlas_w, cx, cy, lx, ly, _sdf_to_u8(d))
 
 
 # Single-stroke icon kit on a 16px grid: uniform 1.5px pen, round caps/joins.
@@ -512,8 +520,17 @@ def _eval_icon_sdf(icon_id: UInt32, px: Float32, py: Float32) -> Float32:
 def ui_build_embedded_sdf_atlas(out_rgba_ptr: Pointer[UInt8, MutUntrackedOrigin], atlas_w: Int = UI_ATLAS_W, atlas_h: Int = UI_ATLAS_H) -> Int32:
     if Int(out_rgba_ptr) == 0 or atlas_w != UI_ATLAS_W or atlas_h != UI_ATLAS_H:
         return -1
+    var plain = GlyphStrokes()
     for i in range(96):
-        _rasterize_ascii_sdf_cell(out_rgba_ptr, atlas_w, i, _ascii_bitmap_5x7(32 + i))
+        _rasterize_glyph_sdf_cell(out_rgba_ptr, atlas_w, i, _ascii_bitmap_5x7(32 + i), plain)
+    for code in range(LATIN1_FIRST, LATIN1_LAST + 1):
+        var extra = GlyphStrokes()
+        var mask: UInt64 = 0
+        if latin1_compose(code, extra):
+            mask = _ascii_bitmap_5x7(latin1_base(code))
+            if code >= 0xE0:
+                mask &= 0x3FFFFFFF  # The top row only holds the dot of the i, and the mark replaces it
+        _rasterize_glyph_sdf_cell(out_rgba_ptr, atlas_w, code, mask, extra)
     for cell in range(96, 160):
         var cx = cell & 15; var cy = cell >> 4; var cid = UInt32(cell)
         for ly in range(UI_ATLAS_CELL):
@@ -526,12 +543,13 @@ def ui_build_embedded_sdf_atlas(out_rgba_ptr: Pointer[UInt8, MutUntrackedOrigin]
 @always_inline
 def ui_glyph_metric(cell_id: UInt32) -> GlyphMetric:
     var c = Int(cell_id) if cell_id < 256 else 95
+    var is_text = c < 96 or c >= LATIN1_FIRST
     var cx = Float32(c & 15); var cy = Float32(c >> 4)
     var inv_w = Float32(1.0) / Float32(UI_ATLAS_W); var inv_h = Float32(1.0) / Float32(UI_ATLAS_H)
     return GlyphMetric(
         (cx * Float32(UI_ATLAS_CELL) + 0.5) * inv_w, (cy * Float32(UI_ATLAS_CELL) + 0.5) * inv_h,
         ((cx + 1.0) * Float32(UI_ATLAS_CELL) - 0.5) * inv_w, ((cy + 1.0) * Float32(UI_ATLAS_CELL) - 0.5) * inv_h,
-        Float32(0.62) if c < 96 else Float32(1.0), Float32(0.78) if c < 96 else Float32(1.0), Float32(1.0), Float32(0.0),
+        Float32(0.62) if is_text else Float32(1.0), Float32(0.78) if is_text else Float32(1.0), Float32(1.0), Float32(0.0),
     )
 
 @always_inline
@@ -540,22 +558,34 @@ def ui_glyph_uv_fp16(cell_id: UInt32) -> SIMD[DType.uint16, 4]:
     return SIMD[DType.uint16, 4](f32_to_fp16(m.u0), f32_to_fp16(m.v0), f32_to_fp16(m.u1), f32_to_fp16(m.v1))
 
 @always_inline
-def ui_measure_bytes_px(ptr: Pointer[UInt8, ImmAnyOrigin], length: Int, font_size_px: Float32) -> Float32:
-    return Float32(length) * font_size_px * Float32(0.62) if length > 0 else Float32(0.0)
+def ui_text_cell(code: Int) -> UInt32:
+    """Atlas cell of a codepoint from U+0021 on, which is the box of cell 95 if the font lacks it."""
+    if code <= 126:
+        return UInt32(code - 32)
+    return UInt32(code) if code >= LATIN1_FIRST and code <= LATIN1_LAST else UInt32(95)
 
-@always_inline
+
+def ui_measure_bytes_px(ptr: Pointer[UInt8, ImmAnyOrigin], length: Int, font_size_px: Float32) -> Float32:
+    var count = 0; var i = 0
+    while i < length:
+        i += utf8_decode(ptr, length, i).size; count += 1
+    return Float32(count) * font_size_px * Float32(0.62)
+
+
 def ui_measure_text_px(text: String, font_size_px: Float32) -> Float32:
-    return Float32(len(text.as_bytes())) * font_size_px * Float32(0.62)
+    var m = UiFontMetrics()
+    return ui_measure_text_px_ex(text, font_size_px, m)
 
 
 def ui_measure_bytes_px_ex(ptr: Pointer[UInt8, ImmAnyOrigin], length: Int, font_size_px: Float32, metrics: UiFontMetrics) -> Float32:
     if length <= 0 or Int(ptr) == 0:
         return Float32(0.0)
     if not metrics.centered:
-        return Float32(length) * font_size_px * Float32(0.62)
-    var total: Float32 = 0.0
-    for i in range(length):
-        total += metrics.advance_norm(Int(ptr[unsafe_offset=i]))
+        return ui_measure_bytes_px(ptr, length, font_size_px)
+    var total: Float32 = 0.0; var i = 0
+    while i < length:
+        var ch = utf8_decode(ptr, length, i)
+        total += metrics.advance_norm(ch.code); i += ch.size
     return total * font_size_px
 
 
@@ -585,15 +615,16 @@ def ui_emit_text_bytes_ex(
     var gy0 = y + (font_size_px - qh) * Float32(0.5) if metrics.centered else y
     if gy0 + qh <= clip_y0 or gy0 >= clip_y1:
         return 0
-    var cur_x = x; var emitted = 0
-    for i in range(length):
+    var cur_x = x; var emitted = 0; var i = 0
+    while i < length:
         if prim_count >= max_prims:
             break
-        var ch = Int(bytes_ptr[unsafe_offset=i])
-        var adv = font_size_px * metrics.advance_norm(ch)
+        var ch = utf8_decode(bytes_ptr, length, i)
+        i += ch.size
+        var adv = font_size_px * metrics.advance_norm(ch.code)
         var gx0 = cur_x + (adv - qw) * Float32(0.5) if metrics.centered else cur_x
-        if ch > 32 and gx0 + qw > clip_x0 and gx0 < clip_x1:
-            var cell = UInt32(ch - 32) if ch <= 126 else UInt32(95)
+        if ch.code > 32 and ch.code != LATIN1_FIRST and gx0 + qw > clip_x0 and gx0 < clip_x1:  # U+00A0 is a space
+            var cell = ui_text_cell(ch.code)
             var uv = ui_glyph_uv_fp16(cell)
             out_prims[unsafe_offset=prim_count] = UIPrimitive.glyph_uv(
                 gx0, gy0, gx0 + qw, gy0 + qh, clip_x0, clip_y0, clip_x1, clip_y1,

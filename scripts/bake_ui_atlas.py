@@ -8,6 +8,7 @@ into a compact binary `.mui` file (`MUIA0001`) loaded at runtime via HostIoTable
                  with true Euclidean SDF (4x supersampled) & tabular fixed-width digits 0..9!
 - Cells 96..159: 64 razor-sharp 64x64 analytical SDF technical icons (uniform 1.45px stroke),
                  including the approved minimalist Raven-Architect M mark & Inspector property icons.
+- Cells 160..255: Latin-1 Supplement (U+00A0..U+00FF) baked from the same TTF font & baseline!
 - Zero runtime dependencies: `src/ui/` keeps its standalone embedded fallback if `.mui` is absent.
 """
 from __future__ import annotations
@@ -110,8 +111,49 @@ def sdf_to_u8(sd: float, spread: float = SPREAD_PX) -> int:
     return int(v * 255.0 + 0.5)
 
 
+def _bake_glyph_cell(
+    atlas: bytearray,
+    font: ImageFont.FreeTypeFont,
+    baseline_y: int,
+    S: int,
+    SS: int,
+    ch: str,
+    cell_idx: int,
+    raw_adv: float,
+) -> None:
+    img = Image.new("L", (S, S), 0)
+    draw = ImageDraw.Draw(img)
+    bbox = font.getbbox(ch)
+    if bbox:
+        gw = bbox[2] - bbox[0]
+        gx = (S - gw) * 0.5 - bbox[0]
+    else:
+        gx = (S - raw_adv) * 0.5
+    draw.text((gx, baseline_y), ch, fill=255, font=font, anchor="ls")
+
+    raw = img.tobytes()
+    mask = [1 if b >= 128 else 0 for b in raw]
+    d_out = edt_2d(mask, S, S, 1)  # distance to inside (0 inside, >0 outside)
+    d_in = edt_2d(mask, S, S, 0)   # distance to outside (0 outside, >0 inside)
+
+    cx = cell_idx & 15
+    cy = cell_idx >> 4
+    for ly in range(CELL):
+        sy = ly * SS + (SS // 2)
+        for lx in range(CELL):
+            sx = lx * SS + (SS // 2)
+            p = sy * S + sx
+            sd = (d_out[p] - d_in[p]) / float(SS)
+            u8 = sdf_to_u8(sd, SPREAD_PX)
+            off = ((cy * CELL + ly) * ATLAS_W + (cx * CELL + lx)) * 4
+            atlas[off] = u8
+            atlas[off + 1] = u8
+            atlas[off + 2] = u8
+            atlas[off + 3] = u8
+
+
 def bake_ascii_cells(atlas: bytearray, font_path: str) -> list[float]:
-    """Bakes ASCII 32..126 into 64x64 true Euclidean SDF cells & returns exact font_size-relative advances."""
+    """Bakes ASCII 32..126 (cells 0..94) and Latin-1 0xA0..0xFF (cells 160..255) into 64x64 SDF cells."""
     SS = 2  # 128x128 supersampled raster -> exact EDT -> 64x64 cell
     S = CELL * SS
     font = ImageFont.truetype(font_path, int(46 * SS))
@@ -134,36 +176,13 @@ def bake_ascii_cells(atlas: bytearray, font_path: str) -> list[float]:
             advances[idx] = tab_norm
         else:
             advances[idx] = min(max((raw_adv / float(S)) * QUAD_SCALE + 0.015, 0.24), 1.05)
+        _bake_glyph_cell(atlas, font, baseline_y, S, SS, ch, idx, raw_adv)
 
-        img = Image.new("L", (S, S), 0)
-        draw = ImageDraw.Draw(img)
-        bbox = font.getbbox(ch)
-        if bbox:
-            gw = bbox[2] - bbox[0]
-            gx = (S - gw) * 0.5 - bbox[0]
-        else:
-            gx = (S - raw_adv) * 0.5
-        draw.text((gx, baseline_y), ch, fill=255, font=font, anchor="ls")
-
-        raw = img.tobytes()
-        mask = [1 if b >= 128 else 0 for b in raw]
-        d_out = edt_2d(mask, S, S, 1)  # distance to inside (0 inside, >0 outside)
-        d_in = edt_2d(mask, S, S, 0)   # distance to outside (0 outside, >0 inside)
-
-        cx = idx & 15
-        cy = idx >> 4
-        for ly in range(CELL):
-            sy = ly * SS + (SS // 2)
-            for lx in range(CELL):
-                sx = lx * SS + (SS // 2)
-                p = sy * S + sx
-                sd = (d_out[p] - d_in[p]) / float(SS)
-                u8 = sdf_to_u8(sd, SPREAD_PX)
-                off = ((cy * CELL + ly) * ATLAS_W + (cx * CELL + lx)) * 4
-                atlas[off] = u8
-                atlas[off + 1] = u8
-                atlas[off + 2] = u8
-                atlas[off + 3] = u8
+    for cp in range(0xA0, 0x100):
+        if cp == 0xA0:  # NBSP stays empty like ASCII space
+            continue
+        ch = "-" if cp == 0xAD else chr(cp)
+        _bake_glyph_cell(atlas, font, baseline_y, S, SS, ch, cp, font.getlength(ch))
     return advances
 
 

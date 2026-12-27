@@ -8,12 +8,12 @@
 #include "stolas_keys.h"
 #include "stolas_pointer.h"
 #include "stolas_wayland_client.h"
+#include "stolas_xkbcommon.h"
 #include <dlfcn.h>
 #include <errno.h>
 #include <poll.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #define PAL_WL_EVENT_QUEUE_CAP 64u
 
@@ -62,6 +62,8 @@ typedef struct PalWlImpl {
     uint32_t                         resized;
     uint32_t                         should_close;
     uint32_t                         mods;
+    uint32_t                         dead_key;
+    StolasXkbcommon                  xkb;
     uint32_t                         ev_count;
     StolasInputEvent                ev_queue[PAL_WL_EVENT_QUEUE_CAP];
 
@@ -338,7 +340,7 @@ static void on_ptr_ui(void* d, struct wl_pointer* p, uint32_t a, int32_t b) { (v
 static void on_ptr_warp(void* d, struct wl_pointer* p, wl_fixed_t x, wl_fixed_t y) { (void)d; (void)p; (void)x; (void)y; }
 
 static void on_kbd_keymap(void* d, struct wl_keyboard* k, uint32_t f, int32_t fd, uint32_t sz) {
-    (void)d; (void)k; (void)f; (void)sz; if (fd >= 0) close(fd);
+    (void)k; xkbcommon_set_keymap(&((PalWlImpl*)d)->xkb, f, fd, sz);
 }
 static void on_kbd_enter(void* d, struct wl_keyboard* k, uint32_t s, struct wl_surface* sf, wl_array* keys) {
     (void)k; (void)s; (void)sf; (void)keys;
@@ -346,7 +348,7 @@ static void on_kbd_enter(void* d, struct wl_keyboard* k, uint32_t s, struct wl_s
 }
 static void on_kbd_leave(void* d, struct wl_keyboard* k, uint32_t s, struct wl_surface* sf) {
     (void)k; (void)s; (void)sf;
-    PalWlImpl* w = (PalWlImpl*)d; w->mods = 0u; w->pub->key_modifiers = 0u; w->focus_lost = 1u;
+    PalWlImpl* w = (PalWlImpl*)d; w->mods = 0u; w->pub->key_modifiers = 0u; w->focus_lost = 1u; w->dead_key = 0u;
     if (w->pub->pointer_captured) wl_release_capture(w);
     wl_push_ev(w, STOLAS_EVENT_FOCUS_LOST, 0u, w->pub->mouse_x, w->pub->mouse_y);
 }
@@ -362,14 +364,18 @@ static void on_kbd_key(void* d, struct wl_keyboard* k, uint32_t s, uint32_t t, u
     if (mk != STOLAS_KEY_NONE) {
         wl_push_ev(w, state ? STOLAS_EVENT_KEY : STOLAS_EVENT_KEY_UP, mk, w->pub->mouse_x, w->pub->mouse_y);
     }
-    if (state != 0u && (w->mods & (STOLAS_MOD_CTRL | STOLAS_MOD_ALT)) == 0u) {
-        const uint32_t ch = stolas_evdev_to_ascii(key, (w->mods & STOLAS_MOD_SHIFT) ? 1u : 0u);
-        if (ch >= 32u && ch <= 126u) wl_push_ev(w, STOLAS_EVENT_TEXT_CHAR, ch, w->pub->mouse_x, w->pub->mouse_y);
+    if (state != 0u) {
+        const uint32_t sym = w->xkb.state ? w->xkb.state_key_get_one_sym(w->xkb.state, key + 8u)
+                                          : stolas_evdev_to_ascii(key, w->mods & STOLAS_MOD_SHIFT); /* US legends */
+        uint32_t text[2];
+        const uint32_t n = stolas_keysym_to_text(sym, w->mods, &w->dead_key, text);
+        for (uint32_t i = 0u; i < n; ++i) wl_push_ev(w, STOLAS_EVENT_TEXT_CHAR, text[i], w->pub->mouse_x, w->pub->mouse_y);
     }
 }
 static void on_kbd_mods(void* d, struct wl_keyboard* k, uint32_t s, uint32_t dep, uint32_t lat, uint32_t loc, uint32_t grp) {
-    (void)k; (void)s; (void)lat; (void)loc; (void)grp;
+    (void)k; (void)s;
     PalWlImpl* w = (PalWlImpl*)d;
+    if (w->xkb.state) w->xkb.state_update_mask(w->xkb.state, dep, lat, loc, 0u, 0u, grp);
     uint32_t m = 0u;
     if (dep & 0x01u) m |= STOLAS_MOD_SHIFT;
     if (dep & 0x04u) m |= STOLAS_MOD_CTRL;
@@ -569,6 +575,7 @@ int32_t stolas_wl_open(StolasWaylandWindow* win, uint32_t width, uint32_t height
         LOAD_WL_SYM(w->fn_ct_get,     w->lib_cursor, "wl_cursor_theme_get_cursor");
         LOAD_WL_SYM(w->fn_ct_buf,     w->lib_cursor, "wl_cursor_image_get_buffer");
     }
+    xkbcommon_open(&w->xkb);
 
     win->impl = w; win->width = width; win->height = height; win->dpi_scale = 1u;
     if (!w->fn_connect || !w->fn_disconnect || !w->fn_get_fd || !w->fn_roundtrip ||
@@ -770,6 +777,7 @@ void stolas_wl_close(StolasWaylandWindow* win) {
     if (w->shm)        w->fn_proxy_destroy((struct wl_proxy*)w->shm);
     if (w->registry)   w->fn_proxy_destroy((struct wl_proxy*)w->registry);
     if (w->display && w->fn_disconnect) w->fn_disconnect(w->display);
+    xkbcommon_close(&w->xkb);
     if (w->lib_cursor) dlclose(w->lib_cursor);
     if (w->lib) dlclose(w->lib);
     free(w);

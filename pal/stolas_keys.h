@@ -3,10 +3,16 @@
 
 /*
  * Shared Linux evdev keycode -> cross-platform STOLAS_KEY_* and ASCII text
- * translation used by both Wayland (evdev) and XCB (evdev + 8) backends.
+ * translation used by both Wayland (evdev) and XCB (evdev + 8) backends,
+ * and Latin-1 text from the keysyms that the layout of the user gives them.
  */
 
 #include "stolas_abi.h"
+
+/* Whether STOLAS_EVENT_TEXT_CHAR reports a codepoint: printable ASCII and Latin-1. */
+static inline int stolas_is_text(uint32_t codepoint) {
+    return (codepoint >= 0x20u && codepoint <= 0x7Eu) || (codepoint >= 0xA0u && codepoint <= 0xFFu);
+}
 
 static inline uint32_t stolas_evdev_to_key(uint32_t evdev) {
     switch (evdev) {
@@ -101,6 +107,45 @@ static inline uint32_t stolas_evdev_mod_bit(uint32_t ev) {
     if (ev == 29u || ev == 97u) return STOLAS_MOD_CTRL;
     if (ev == 56u || ev == 100u) return STOLAS_MOD_ALT;
     return 0u;
+}
+
+/* Latin-1 letter from U+00C0 on that has this mark (` ' ^ ~ : for diaeresis, o for ring, or a comma for cedilla), or 0. */
+static inline uint32_t stolas_compose_latin1(uint32_t mark, uint32_t letter) {
+    static const char letters[] = "AAAAAA CEEEEIIII NOOOOO  UUUUY  aaaaaa ceeeeiiii nooooo  uuuuy y";
+    static const char marks[]   = "`'^~:o ,`'^:`'^: ~`'^~:  `'^:'  `'^~:o ,`'^:`'^: ~`'^~:  `'^:' :";
+    for (uint32_t i = 0u; i < 64u; ++i) {
+        if ((uint32_t)letters[i] == letter && (uint32_t)marks[i] == mark) return 0xC0u + i;
+    }
+    return 0u;
+}
+
+/* Text of a key press from its X11 or XKB keysym, which is the codepoint in ASCII and Latin-1. *dead is the dead key that waits
+ * for a letter, or 0. Fills up to two codepoints and returns how many: an accent that the next character does not take comes
+ * out in front of it, as on macOS. Control and Alt only start shortcuts. */
+static inline uint32_t stolas_keysym_to_text(uint32_t keysym, uint32_t mods, uint32_t* dead, uint32_t out[2]) {
+    /* From dead_grave (0xFE50) to dead_cedilla, with 0 for those that no letter of Latin-1 takes */
+    static const uint8_t marks[12]   = { '`', '\'', '^', '~', 0, 0, 0, ':', 'o', 0, 0, ',' };
+    static const uint8_t accents[12] = { '`', 0xB4, '^', '~', 0, 0, 0, 0xA8, 0xB0, 0, 0, 0xB8 };
+    const uint32_t waiting = *dead;
+    const uint32_t accent  = waiting ? accents[waiting - 0xFE50u] : 0u;
+    if ((keysym >= 0xFFE1u && keysym <= 0xFFEEu) /* Shift_L..Hyper_R */ ||
+        (keysym >= 0xFE01u && keysym <= 0xFE13u) /* ISO_Lock..ISO_Level5_Lock, AltGr too */ ||
+        keysym == 0xFF7Eu /* Mode_switch */ || keysym == 0xFF7Fu /* Num_Lock */) {
+        return 0u; /* The accent still waits: Shift comes before a capital */
+    }
+    *dead = 0u;
+    if (mods & (STOLAS_MOD_CTRL | STOLAS_MOD_ALT)) return 0u;
+    if (keysym >= 0xFE50u && keysym <= 0xFE5Bu && marks[keysym - 0xFE50u]) {
+        if (keysym != waiting) *dead = keysym; /* Twice the same is the accent alone */
+        out[0] = accent;
+        return waiting ? 1u : 0u;
+    }
+    const uint32_t ch = (keysym >= 0xFFAAu && keysym <= 0xFFB9u) ? (keysym & 0x7Fu) /* Keypad */ : keysym;
+    if (!stolas_is_text(ch)) return 0u;
+    const uint32_t letter = waiting ? stolas_compose_latin1(marks[waiting - 0xFE50u], ch) : ch;
+    out[0] = letter ? letter : accent;
+    out[1] = ch;
+    return (letter || ch == ' ') ? 1u : 2u;
 }
 
 #endif /* STOLAS_KEYS_H */

@@ -236,6 +236,40 @@ static int test_x11_capture(void) {
 }
 #endif
 
+/* The text of keys pressed one after another, by their keysyms. Both lists end at a 0. */
+static int test_keysym_text(void) {
+    enum { GRAVE = 0xFE50, ACUTE, CIRCUMFLEX, TILDE, MACRON, DIAERESIS = 0xFE57, RING, CEDILLA = 0xFE5B, BACKSPACE = 0xFF08, SHIFT = 0xFFE1 };
+    static const struct { uint32_t keysyms[4], mods, want[4]; } cases[] = {
+        { { 0xF1u, 0xBFu, 0xFFu }, 0u, { 0xF1u, 0xBFu, 0xFFu } },
+        { { 0xD1u }, STOLAS_MOD_SHIFT, { 0xD1u } },
+        { { 0xF1u, 'a' }, STOLAS_MOD_CTRL, { 0u } },
+        { { 0xF1u, 'a' }, STOLAS_MOD_ALT, { 0u } },
+        { { ACUTE, 'a' }, 0u, { 0xE1u } },
+        { { ACUTE, SHIFT, 'A' }, 0u, { 0xC1u } },
+        { { GRAVE, 'e', 'e' }, 0u, { 0xE8u, 'e' } },
+        { { CIRCUMFLEX, 'O' }, 0u, { 0xD4u } },
+        { { TILDE, 'n' }, 0u, { 0xF1u } },
+        { { DIAERESIS, 'y' }, 0u, { 0xFFu } },
+        { { RING, 'A' }, 0u, { 0xC5u } },
+        { { CEDILLA, 'c' }, 0u, { 0xE7u } },
+        { { ACUTE, ' ' }, 0u, { 0xB4u } },
+        { { ACUTE, ACUTE, 'a' }, 0u, { 0xB4u, 'a' } },
+        { { ACUTE, DIAERESIS, 'U' }, 0u, { 0xB4u, 0xDCu } },
+        { { ACUTE, 'b' }, 0u, { 0xB4u, 'b' } },
+        { { ACUTE, BACKSPACE, 'a' }, 0u, { 'a' } },
+        { { MACRON, 'a' }, 0u, { 'a' } },
+        { { 0xFFB7u /* KP_7 */, 0xFFABu /* KP_Add */ }, 0u, { '7', '+' } },
+        { { 0x20ACu /* EuroSign */, 0x9Fu }, 0u, { 0u } },
+    };
+    for (uint32_t i = 0u; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        uint32_t got[6] = { 0u }, dead = 0u, n = 0u, same = 0u;
+        for (uint32_t k = 0u; cases[i].keysyms[k]; ++k) n += stolas_keysym_to_text(cases[i].keysyms[k], cases[i].mods, &dead, &got[n]);
+        while (same < n && got[same] == cases[i].want[same]) ++same;
+        if (same != n || cases[i].want[n] != 0u) return (int)i + 1;
+    }
+    return 0;
+}
+
 /* Captured motion is one event until something else happens, and a full buffer still takes it. */
 static int test_push_delta(void) {
     StolasInputEvent evs[3];
@@ -499,13 +533,20 @@ int main(void) {
         fprintf(stderr, "FAIL: evdev key translation\n");
         return 1;
     }
-    if (stolas_macos_to_ascii('@', STOLAS_MOD_ALT) != '@' ||
-        stolas_macos_to_ascii('s', STOLAS_MOD_CTRL) != 0u ||
-        stolas_macos_to_ascii('@', STOLAS_MOD_CTRL | STOLAS_MOD_ALT) != 0u ||
-        stolas_macos_to_ascii(0x7Fu /* Backspace */, 0u) != 0u) {
+    if (stolas_macos_text_char('@', STOLAS_MOD_ALT) != '@' ||
+        stolas_macos_text_char(0xF1u, 0u) != 0xF1u ||
+        stolas_macos_text_char(0xBFu, STOLAS_MOD_SHIFT | STOLAS_MOD_ALT) != 0xBFu ||
+        stolas_macos_text_char('s', STOLAS_MOD_CTRL) != 0u ||
+        stolas_macos_text_char(0xF1u, STOLAS_MOD_CTRL) != 0u ||
+        stolas_macos_text_char('@', STOLAS_MOD_CTRL | STOLAS_MOD_ALT) != 0u ||
+        stolas_macos_text_char(0x7Fu /* Backspace */, 0u) != 0u ||
+        stolas_macos_text_char(0x9Fu /* The last control code */, 0u) != 0u ||
+        stolas_macos_text_char(0xF700u /* Up arrow */, 0u) != 0u) {
         fprintf(stderr, "FAIL: macOS text translation\n");
         return 1;
     }
+    const int text_check = test_keysym_text();
+    if (text_check != 0) { fprintf(stderr, "FAIL: text of keysyms, case %d\n", text_check); return 1; }
     if (test_push_delta() != 0) { fprintf(stderr, "FAIL: captured motion queue\n"); return 1; }
 #if defined(__linux__)
     if (test_x11_keys_and_focus() != 0) { fprintf(stderr, "FAIL: X11 keys and focus\n"); return 1; }
