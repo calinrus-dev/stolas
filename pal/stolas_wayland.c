@@ -6,150 +6,14 @@
 
 #include "stolas_wayland.h"
 #include "stolas_keys.h"
+#include "stolas_pointer.h"
+#include "stolas_wayland_client.h"
 #include <dlfcn.h>
 #include <errno.h>
 #include <poll.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-
-/* Self-contained Wayland client ABI (binary-exact with libwayland-client.so.0) */
-struct wl_proxy;
-struct wl_display;
-struct wl_registry;
-struct wl_compositor;
-struct wl_surface;
-struct wl_seat;
-struct wl_pointer;
-struct wl_keyboard;
-struct wl_output;
-struct wl_interface;
-
-typedef int32_t wl_fixed_t;
-typedef struct wl_array     { size_t size; size_t alloc; void* data; } wl_array;
-typedef struct wl_message   { const char* name; const char* signature; const struct wl_interface** types; } wl_message;
-typedef struct wl_interface { const char* name; int32_t version; int32_t method_count; const wl_message* methods; int32_t event_count; const wl_message* events; } wl_interface;
-typedef union wl_argument   { int32_t i; uint32_t u; wl_fixed_t f; const char* s; void* o; uint32_t n; wl_array* a; int32_t h; } wl_argument;
-
-STOLAS_STATIC_ASSERT(sizeof(wl_message) == 24, "wl_message size");
-STOLAS_STATIC_ASSERT(sizeof(wl_interface) == 40, "wl_interface size");
-STOLAS_STATIC_ASSERT(sizeof(wl_array) == 24, "wl_array size");
-STOLAS_STATIC_ASSERT(sizeof(wl_argument) == 8, "wl_argument size");
-
-#define WL_MARSHAL_FLAG_DESTROY      1u
-#define WL_DISPLAY_GET_REGISTRY      1u
-#define WL_REGISTRY_BIND             0u
-#define WL_COMPOSITOR_CREATE_SURFACE 0u
-#define WL_SURFACE_DESTROY           0u
-#define WL_SURFACE_ATTACH            1u
-#define WL_SURFACE_DAMAGE            2u
-#define WL_SURFACE_COMMIT            6u
-#define WL_SURFACE_SET_BUFFER_SCALE  8u
-#define WL_SEAT_GET_POINTER          0u
-#define WL_SEAT_GET_KEYBOARD         1u
-#define WL_SEAT_CAP_POINTER          1u
-#define WL_SEAT_CAP_KEYBOARD         2u
-#define WL_POINTER_SET_CURSOR        0u
-#define WL_POINTER_RELEASE           1u
-#define WL_KEYBOARD_RELEASE          0u
-#define WP_CSHAPE_MGR_DESTROY        0u
-#define WP_CSHAPE_MGR_GET_POINTER    1u
-#define WP_CSHAPE_DEV_DESTROY        0u
-#define WP_CSHAPE_DEV_SET_SHAPE      1u
-#define XDG_WM_BASE_DESTROY          0u
-#define XDG_WM_BASE_GET_XDG_SURFACE  2u
-#define XDG_WM_BASE_PONG             3u
-#define XDG_SURFACE_DESTROY          0u
-#define XDG_SURFACE_GET_TOPLEVEL     1u
-#define XDG_SURFACE_ACK_CONFIGURE    4u
-#define XDG_TOPLEVEL_DESTROY         0u
-#define XDG_TOPLEVEL_SET_TITLE       2u
-#define XDG_TOPLEVEL_SET_APP_ID      3u
-
-typedef struct wl_display* (*PFN_wl_display_connect)(const char*);
-typedef void               (*PFN_wl_display_disconnect)(struct wl_display*);
-typedef int                (*PFN_wl_display_get_fd)(struct wl_display*);
-typedef int                (*PFN_wl_display_roundtrip)(struct wl_display*);
-typedef int                (*PFN_wl_display_dispatch_pending)(struct wl_display*);
-typedef int                (*PFN_wl_display_prepare_read)(struct wl_display*);
-typedef int                (*PFN_wl_display_read_events)(struct wl_display*);
-typedef void               (*PFN_wl_display_cancel_read)(struct wl_display*);
-typedef int                (*PFN_wl_display_flush)(struct wl_display*);
-typedef int                (*PFN_wl_proxy_add_listener)(struct wl_proxy*, void (**)(void), void*);
-typedef void               (*PFN_wl_proxy_destroy)(struct wl_proxy*);
-typedef uint32_t           (*PFN_wl_proxy_get_version)(struct wl_proxy*);
-typedef struct wl_proxy*   (*PFN_wl_proxy_marshal_array_flags)(struct wl_proxy*, uint32_t, const wl_interface*, uint32_t, uint32_t, wl_argument*);
-
-typedef struct wl_registry_listener {
-    void (*global)(void*, struct wl_registry*, uint32_t, const char*, uint32_t);
-    void (*global_remove)(void*, struct wl_registry*, uint32_t);
-} wl_registry_listener;
-
-typedef struct wl_seat_listener {
-    void (*capabilities)(void*, struct wl_seat*, uint32_t);
-    void (*name)(void*, struct wl_seat*, const char*);
-} wl_seat_listener;
-
-typedef struct wl_pointer_listener {
-    void (*enter)(void*, struct wl_pointer*, uint32_t, struct wl_surface*, wl_fixed_t, wl_fixed_t);
-    void (*leave)(void*, struct wl_pointer*, uint32_t, struct wl_surface*);
-    void (*motion)(void*, struct wl_pointer*, uint32_t, wl_fixed_t, wl_fixed_t);
-    void (*button)(void*, struct wl_pointer*, uint32_t, uint32_t, uint32_t, uint32_t);
-    void (*axis)(void*, struct wl_pointer*, uint32_t, uint32_t, wl_fixed_t);
-    void (*frame)(void*, struct wl_pointer*);
-    void (*axis_source)(void*, struct wl_pointer*, uint32_t);
-    void (*axis_stop)(void*, struct wl_pointer*, uint32_t, uint32_t);
-    void (*axis_discrete)(void*, struct wl_pointer*, uint32_t, int32_t);
-    void (*axis_value120)(void*, struct wl_pointer*, uint32_t, int32_t);
-    void (*axis_relative_direction)(void*, struct wl_pointer*, uint32_t, uint32_t);
-    void (*warp)(void*, struct wl_pointer*, wl_fixed_t, wl_fixed_t);
-} wl_pointer_listener;
-
-typedef struct wl_keyboard_listener {
-    void (*keymap)(void*, struct wl_keyboard*, uint32_t, int32_t, uint32_t);
-    void (*enter)(void*, struct wl_keyboard*, uint32_t, struct wl_surface*, wl_array*);
-    void (*leave)(void*, struct wl_keyboard*, uint32_t, struct wl_surface*);
-    void (*key)(void*, struct wl_keyboard*, uint32_t, uint32_t, uint32_t, uint32_t);
-    void (*modifiers)(void*, struct wl_keyboard*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
-    void (*repeat_info)(void*, struct wl_keyboard*, int32_t, int32_t);
-} wl_keyboard_listener;
-
-typedef struct wl_surface_listener {
-    void (*enter)(void*, struct wl_surface*, struct wl_output*);
-    void (*leave)(void*, struct wl_surface*, struct wl_output*);
-    void (*preferred_buffer_scale)(void*, struct wl_surface*, int32_t);
-    void (*preferred_buffer_transform)(void*, struct wl_surface*, uint32_t);
-} wl_surface_listener;
-
-typedef struct wl_output_listener {
-    void (*geometry)(void*, struct wl_output*, int32_t, int32_t, int32_t, int32_t, int32_t, const char*, const char*, int32_t);
-    void (*mode)(void*, struct wl_output*, uint32_t, int32_t, int32_t, int32_t);
-    void (*done)(void*, struct wl_output*);
-    void (*scale)(void*, struct wl_output*, int32_t);
-} wl_output_listener;
-
-typedef struct xdg_wm_base_listener  { void (*ping)(void*, void*, uint32_t); } xdg_wm_base_listener;
-typedef struct xdg_surface_listener  { void (*configure)(void*, void*, uint32_t); } xdg_surface_listener;
-typedef struct xdg_toplevel_listener {
-    void (*configure)(void*, void*, int32_t, int32_t, wl_array*);
-    void (*close)(void*, void*);
-} xdg_toplevel_listener;
-
-struct wl_shm;
-struct wl_buffer;
-struct wl_cursor_theme;
-typedef struct wl_cursor_image {
-    uint32_t width, height, hotspot_x, hotspot_y, delay;
-} wl_cursor_image;
-typedef struct wl_cursor {
-    uint32_t          image_count;
-    wl_cursor_image** images;
-    char*             name;
-} wl_cursor;
-typedef struct wl_cursor_theme* (*PFN_wl_cursor_theme_load)(const char*, int, struct wl_shm*);
-typedef void                    (*PFN_wl_cursor_theme_destroy)(struct wl_cursor_theme*);
-typedef wl_cursor*              (*PFN_wl_cursor_theme_get_cursor)(struct wl_cursor_theme*, const char*);
-typedef struct wl_buffer*       (*PFN_wl_cursor_image_get_buffer)(wl_cursor_image*);
 
 #define PAL_WL_EVENT_QUEUE_CAP 64u
 
@@ -173,17 +37,26 @@ typedef struct PalWlImpl {
     void*                            xdg_toplevel;
     void*                            cshape_mgr;
     void*                            cshape_dev;
+    void*                            rel_mgr;
+    void*                            constraints;
+    void*                            rel_ptr;    /* Exists while the pointer is captured, like locked_ptr */
+    void*                            locked_ptr;
     int32_t                          fd;
     uint32_t                         compositor_ver;
     uint32_t                         seat_ver;
     uint32_t                         ptr_enter_serial;
     uint32_t                         ptr_entered;
+    wl_fixed_t                       ptr_x;      /* Keeps moving during a capture, unlike pub->mouse_x */
+    wl_fixed_t                       ptr_y;
+    uint32_t                         focus_lost;
     uint32_t                         cur_cursor_shape;
     uint32_t                         cursor_applied;
     uint32_t                         logical_w;
     uint32_t                         logical_h;
     uint32_t                         pending_w;
     uint32_t                         pending_h;
+    uint32_t                         windowed_w; /* Size to go back to from fullscreen, or 0 */
+    uint32_t                         windowed_h;
     uint32_t                         dpi_scale;
     uint32_t                         configured;
     uint32_t                         resized;
@@ -219,11 +92,13 @@ typedef struct PalWlImpl {
     PFN_wl_cursor_theme_get_cursor   fn_ct_get;
     PFN_wl_cursor_image_get_buffer   fn_ct_buf;
 
-    /* Per-instance xdg-shell v2 & wp_cursor_shape_v1 protocol descriptors */
-    const wl_interface*              types_null[4];
+    /* Per-instance descriptors of the protocols that libwayland-client does not include */
+    const wl_interface*              types_null[6];
     const wl_interface*              types_get_xdg_surface[2];
     const wl_interface*              types_get_toplevel[1];
     const wl_interface*              types_get_cshape_dev[2];
+    const wl_interface*              types_get_rel_ptr[2];
+    const wl_interface*              types_lock_ptr[5];
     wl_message                       xdg_wm_base_reqs[4];
     wl_message                       xdg_wm_base_evs[1];
     wl_message                       xdg_surface_reqs[5];
@@ -232,11 +107,21 @@ typedef struct PalWlImpl {
     wl_message                       xdg_toplevel_evs[2];
     wl_message                       cshape_mgr_reqs[3];
     wl_message                       cshape_dev_reqs[2];
+    wl_message                       rel_mgr_reqs[2];
+    wl_message                       rel_ptr_reqs[1];
+    wl_message                       rel_ptr_evs[1];
+    wl_message                       constraints_reqs[3];
+    wl_message                       locked_ptr_reqs[3];
+    wl_message                       locked_ptr_evs[2];
     wl_interface                     iface_xdg_wm_base;
     wl_interface                     iface_xdg_surface;
     wl_interface                     iface_xdg_toplevel;
     wl_interface                     iface_cshape_mgr;
     wl_interface                     iface_cshape_dev;
+    wl_interface                     iface_rel_mgr;
+    wl_interface                     iface_rel_ptr;
+    wl_interface                     iface_constraints;
+    wl_interface                     iface_locked_ptr;
 } PalWlImpl;
 
 #define LOAD_WL_SYM(dst, lib, name) \
@@ -256,6 +141,11 @@ static void wl_push_ev(PalWlImpl* w, uint32_t kind, uint32_t code, float x, floa
     if (w->ev_count < PAL_WL_EVENT_QUEUE_CAP) {
         w->ev_queue[w->ev_count++] = (StolasInputEvent){ kind, code, x, y };
     }
+}
+
+static void wl_push_delta(PalWlImpl* w, wl_fixed_t dx, wl_fixed_t dy) {
+    const float sc = (float)(w->dpi_scale > 0u ? w->dpi_scale : 1u) / 256.0f;
+    w->ev_count = stolas_push_delta(w->ev_queue, w->ev_count, PAL_WL_EVENT_QUEUE_CAP, (float)dx * sc, (float)dy * sc);
 }
 
 static void wl_apply_scale_and_size(PalWlImpl* w) {
@@ -296,9 +186,17 @@ static void on_xdg_surf_cfg(void* d, void* xs, uint32_t serial) {
     wl_apply_scale_and_size(w);
 }
 static void on_xdg_top_cfg(void* d, void* top, int32_t width, int32_t height, wl_array* states) {
-    (void)top; (void)states;
+    (void)top;
     PalWlImpl* w = (PalWlImpl*)d;
+    uint32_t full = 0u;
+    for (size_t i = 0u; i < states->size / sizeof(uint32_t); ++i) {
+        if (((const uint32_t*)states->data)[i] == XDG_TOPLEVEL_STATE_FULLSCREEN) full = 1u;
+    }
+    if (full && w->windowed_w == 0u) { w->windowed_w = w->logical_w; w->windowed_h = w->logical_h; }
     if (width > 0 && height > 0) { w->pending_w = (uint32_t)width; w->pending_h = (uint32_t)height; }
+    else if (!full && w->windowed_w > 0u) { w->pending_w = w->windowed_w; w->pending_h = w->windowed_h; } /* 0x0 leaves it to us */
+    if (!full) w->windowed_w = 0u;
+    w->pub->fullscreen = full;
 }
 static void on_xdg_top_close(void* d, void* top) { (void)top; ((PalWlImpl*)d)->should_close = 1u; }
 
@@ -324,13 +222,31 @@ static void on_out_scale(void* d, struct wl_output* o, int32_t factor) {
 }
 
 static void wl_update_ptr_xy(PalWlImpl* w, wl_fixed_t sx, wl_fixed_t sy) {
-    const float sc = (float)(w->dpi_scale > 0u ? w->dpi_scale : 1u);
-    w->pub->mouse_x = ((float)sx / 256.0f) * sc;
-    w->pub->mouse_y = ((float)sy / 256.0f) * sc;
-    wl_push_ev(w, STOLAS_EVENT_POINTER_MOV, 0u, w->pub->mouse_x, w->pub->mouse_y);
+    if (w->pub->pointer_captured) {
+        /* Without the relative pointer protocol motion ends at the edge of the window */
+        if (!w->rel_ptr) wl_push_delta(w, sx - w->ptr_x, sy - w->ptr_y);
+    } else {
+        const float sc = (float)(w->dpi_scale > 0u ? w->dpi_scale : 1u);
+        w->pub->mouse_x = ((float)sx / 256.0f) * sc;
+        w->pub->mouse_y = ((float)sy / 256.0f) * sc;
+        wl_push_ev(w, STOLAS_EVENT_POINTER_MOV, 0u, w->pub->mouse_x, w->pub->mouse_y);
+    }
+    w->ptr_x = sx;
+    w->ptr_y = sy;
+}
+static void on_rel_motion(void* d, void* rp, uint32_t hi, uint32_t lo, wl_fixed_t dx, wl_fixed_t dy, wl_fixed_t raw_dx, wl_fixed_t raw_dy) {
+    (void)rp; (void)hi; (void)lo; (void)raw_dx; (void)raw_dy;
+    wl_push_delta((PalWlImpl*)d, dx, dy);
 }
 static void wl_apply_cursor_now(PalWlImpl* w, uint32_t shape) {
     if (!w || !w->pointer || !w->ptr_entered) return;
+    if (w->pub->pointer_captured) {
+        wl_argument ah[4]; ah[0].u = w->ptr_enter_serial; ah[1].o = NULL; ah[2].i = 0; ah[3].i = 0;
+        wl_call(w, w->pointer, WL_POINTER_SET_CURSOR, NULL, 0u, ah);
+        w->fn_flush(w->display);
+        w->cursor_applied = 1u;
+        return;
+    }
     static const uint32_t wp_shapes[8] = { 1u, 4u, 9u, 26u, 27u, 16u, 17u, 8u };
     static const char* const xcur_names[8] = {
         "default", "pointer", "xterm", "ew-resize", "ns-resize", "grab", "grabbing", "crosshair"
@@ -372,11 +288,22 @@ static void wl_apply_cursor_now(PalWlImpl* w, uint32_t shape) {
     }
 }
 
+static void wl_release_capture(PalWlImpl* w) {
+    w->pub->pointer_captured = 0u;
+    if (w->locked_ptr) wl_call(w, w->locked_ptr, ZWP_LOCKED_PTR_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
+    if (w->rel_ptr)    wl_call(w, w->rel_ptr, ZWP_REL_PTR_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
+    w->locked_ptr = NULL;
+    w->rel_ptr    = NULL;
+    wl_apply_cursor_now(w, w->cur_cursor_shape);
+}
+
 static void on_ptr_enter(void* d, struct wl_pointer* p, uint32_t s, struct wl_surface* sf, wl_fixed_t x, wl_fixed_t y) {
     (void)p; (void)sf;
     PalWlImpl* w = (PalWlImpl*)d;
     w->ptr_enter_serial = s;
     w->ptr_entered      = 1u;
+    w->ptr_x            = x; /* The distance since it left is not captured motion */
+    w->ptr_y            = y;
     w->cursor_applied   = 0u;
     wl_apply_cursor_now(w, w->cur_cursor_shape);
     wl_update_ptr_xy(w, x, y);
@@ -413,10 +340,14 @@ static void on_ptr_warp(void* d, struct wl_pointer* p, wl_fixed_t x, wl_fixed_t 
 static void on_kbd_keymap(void* d, struct wl_keyboard* k, uint32_t f, int32_t fd, uint32_t sz) {
     (void)d; (void)k; (void)f; (void)sz; if (fd >= 0) close(fd);
 }
-static void on_kbd_enter(void* d, struct wl_keyboard* k, uint32_t s, struct wl_surface* sf, wl_array* keys) { (void)d; (void)k; (void)s; (void)sf; (void)keys; }
+static void on_kbd_enter(void* d, struct wl_keyboard* k, uint32_t s, struct wl_surface* sf, wl_array* keys) {
+    (void)k; (void)s; (void)sf; (void)keys;
+    ((PalWlImpl*)d)->focus_lost = 0u;
+}
 static void on_kbd_leave(void* d, struct wl_keyboard* k, uint32_t s, struct wl_surface* sf) {
     (void)k; (void)s; (void)sf;
-    PalWlImpl* w = (PalWlImpl*)d; w->mods = 0u; w->pub->key_modifiers = 0u;
+    PalWlImpl* w = (PalWlImpl*)d; w->mods = 0u; w->pub->key_modifiers = 0u; w->focus_lost = 1u;
+    if (w->pub->pointer_captured) wl_release_capture(w);
     wl_push_ev(w, STOLAS_EVENT_FOCUS_LOST, 0u, w->pub->mouse_x, w->pub->mouse_y);
 }
 static void on_kbd_key(void* d, struct wl_keyboard* k, uint32_t s, uint32_t t, uint32_t key, uint32_t state) {
@@ -454,6 +385,7 @@ static const wl_output_listener    g_out_listener  = { on_out_geom, on_out_mode,
 static const xdg_wm_base_listener  g_xdg_wm_l      = { on_xdg_ping };
 static const xdg_surface_listener  g_xdg_surf_l    = { on_xdg_surf_cfg };
 static const xdg_toplevel_listener g_xdg_top_l     = { on_xdg_top_cfg, on_xdg_top_close };
+static const zwp_relative_pointer_listener g_rel_ptr_l = { on_rel_motion };
 
 static void on_seat_caps(void* d, struct wl_seat* seat, uint32_t caps) {
     PalWlImpl* w = (PalWlImpl*)d;
@@ -468,6 +400,7 @@ static void on_seat_caps(void* d, struct wl_seat* seat, uint32_t caps) {
             }
         }
     } else if (!(caps & WL_SEAT_CAP_POINTER) && w->pointer) {
+        if (w->pub->pointer_captured) wl_release_capture(w);
         if (w->cshape_dev) {
             wl_call(w, w->cshape_dev, WP_CSHAPE_DEV_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
             w->cshape_dev = NULL;
@@ -513,6 +446,10 @@ static void on_reg_global(void* d, struct wl_registry* reg, uint32_t name, const
         w->shm = (struct wl_shm*)wl_bind_global(w, reg, name, w->iface_shm, 1u);
     } else if (strcmp(iface, "wp_cursor_shape_manager_v1") == 0 && !w->cshape_mgr) {
         w->cshape_mgr = wl_bind_global(w, reg, name, &w->iface_cshape_mgr, 1u);
+    } else if (strcmp(iface, "zwp_relative_pointer_manager_v1") == 0 && !w->rel_mgr) {
+        w->rel_mgr = wl_bind_global(w, reg, name, &w->iface_rel_mgr, 1u);
+    } else if (strcmp(iface, "zwp_pointer_constraints_v1") == 0 && !w->constraints) {
+        w->constraints = wl_bind_global(w, reg, name, &w->iface_constraints, 1u);
     }
 }
 static void on_reg_remove(void* d, struct wl_registry* r, uint32_t n) { (void)d; (void)r; (void)n; }
@@ -524,6 +461,28 @@ static void init_xdg_interfaces(PalWlImpl* w) {
     w->types_get_toplevel[0]    = &w->iface_xdg_toplevel;
     w->types_get_cshape_dev[0]  = &w->iface_cshape_dev;
     w->types_get_cshape_dev[1]  = w->iface_pointer;
+    w->types_get_rel_ptr[0]     = &w->iface_rel_ptr;
+    w->types_get_rel_ptr[1]     = w->iface_pointer;
+    w->types_lock_ptr[0]        = &w->iface_locked_ptr;
+    w->types_lock_ptr[1]        = w->iface_surface;
+    w->types_lock_ptr[2]        = w->iface_pointer;
+
+    w->rel_mgr_reqs[0]     = (wl_message){ "destroy",                  "",       w->types_null };
+    w->rel_mgr_reqs[1]     = (wl_message){ "get_relative_pointer",     "no",     w->types_get_rel_ptr };
+    w->rel_ptr_reqs[0]     = (wl_message){ "destroy",                  "",       w->types_null };
+    w->rel_ptr_evs[0]      = (wl_message){ "relative_motion",          "uuffff", w->types_null };
+    w->constraints_reqs[0] = (wl_message){ "destroy",                  "",       w->types_null };
+    w->constraints_reqs[1] = (wl_message){ "lock_pointer",             "noo?ou", w->types_lock_ptr };
+    w->constraints_reqs[2] = (wl_message){ "confine_pointer",          "noo?ou", w->types_null };
+    w->locked_ptr_reqs[0]  = (wl_message){ "destroy",                  "",       w->types_null };
+    w->locked_ptr_reqs[1]  = (wl_message){ "set_cursor_position_hint", "ff",     w->types_null };
+    w->locked_ptr_reqs[2]  = (wl_message){ "set_region",               "?o",     w->types_null };
+    w->locked_ptr_evs[0]   = (wl_message){ "locked",                   "",       w->types_null };
+    w->locked_ptr_evs[1]   = (wl_message){ "unlocked",                 "",       w->types_null };
+    w->iface_rel_mgr       = (wl_interface){ "zwp_relative_pointer_manager_v1", 1, 2, w->rel_mgr_reqs, 0, NULL };
+    w->iface_rel_ptr       = (wl_interface){ "zwp_relative_pointer_v1", 1, 1, w->rel_ptr_reqs, 1, w->rel_ptr_evs };
+    w->iface_constraints   = (wl_interface){ "zwp_pointer_constraints_v1", 1, 3, w->constraints_reqs, 0, NULL };
+    w->iface_locked_ptr    = (wl_interface){ "zwp_locked_pointer_v1", 1, 3, w->locked_ptr_reqs, 2, w->locked_ptr_evs };
 
     w->cshape_mgr_reqs[0] = (wl_message){ "destroy",           "",   w->types_null };
     w->cshape_mgr_reqs[1] = (wl_message){ "get_pointer",       "no", w->types_get_cshape_dev };
@@ -751,9 +710,44 @@ void stolas_wl_set_cursor(StolasWaylandWindow* win, uint32_t cursor_shape) {
     wl_apply_cursor_now(w, s);
 }
 
+int32_t stolas_wayland_set_pointer_capture(StolasWaylandWindow* win, int32_t captured) {
+    if (!win || !win->impl) return STOLAS_ERR_INVALID;
+    if ((captured != 0) == (win->pointer_captured != 0u)) return STOLAS_OK;
+    PalWlImpl* w = (PalWlImpl*)win->impl;
+    if (!captured) {
+        wl_release_capture(w);
+        return STOLAS_OK;
+    }
+    if (!w->pointer || w->focus_lost) return STOLAS_ERR_IO;
+
+    win->pointer_captured = 1u;
+    if (w->rel_mgr) {
+        wl_argument ar[2]; ar[0].o = NULL; ar[1].o = w->pointer;
+        w->rel_ptr = wl_call(w, w->rel_mgr, ZWP_REL_MGR_GET_POINTER, &w->iface_rel_ptr, 0u, ar);
+        if (w->rel_ptr) wl_listen(w, w->rel_ptr, &g_rel_ptr_l);
+    }
+    if (w->rel_ptr && w->constraints) { /* A locked pointer only reports relative motion */
+        wl_argument al[5]; al[0].o = NULL; al[1].o = w->surface; al[2].o = w->pointer; al[3].o = NULL; al[4].u = ZWP_LIFETIME_PERSISTENT;
+        w->locked_ptr = wl_call(w, w->constraints, ZWP_CONSTRAINTS_LOCK_POINTER, &w->iface_locked_ptr, 0u, al);
+    }
+    wl_apply_cursor_now(w, w->cur_cursor_shape);
+    return STOLAS_OK;
+}
+
+void stolas_wayland_set_fullscreen(StolasWaylandWindow* win, int32_t fullscreen) {
+    if (!win || !win->impl || (fullscreen != 0) == (win->fullscreen != 0u)) return;
+    PalWlImpl* w = (PalWlImpl*)win->impl;
+    win->fullscreen = fullscreen ? 1u : 0u;
+    wl_argument a[1]; a[0].o = NULL; /* On the output that the compositor chooses */
+    wl_call(w, w->xdg_toplevel, fullscreen ? XDG_TOPLEVEL_SET_FULLSCREEN : XDG_TOPLEVEL_UNSET_FULLSCREEN, NULL, 0u, a);
+}
+
 void stolas_wl_close(StolasWaylandWindow* win) {
     if (!win || !win->impl) return;
     PalWlImpl* w = (PalWlImpl*)win->impl;
+    if (win->pointer_captured) wl_release_capture(w);
+    if (w->constraints)  wl_call(w, w->constraints, ZWP_CONSTRAINTS_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
+    if (w->rel_mgr)      wl_call(w, w->rel_mgr, ZWP_REL_MGR_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
     if (w->cshape_dev)   wl_call(w, w->cshape_dev, WP_CSHAPE_DEV_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
     if (w->cshape_mgr)   wl_call(w, w->cshape_mgr, WP_CSHAPE_MGR_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
     if (w->cursor_theme && w->fn_ct_destroy) w->fn_ct_destroy(w->cursor_theme);
