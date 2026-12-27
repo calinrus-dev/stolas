@@ -10,6 +10,11 @@
 @end
 
 @implementation StolasWindowDelegate
+- (BOOL)windowShouldClose:(NSWindow*)sender {
+    (void)sender;
+    if (self.owner) self.owner->closed = 1u;
+    return NO; /* The host may prompt to save before it calls stolas_macos_close */
+}
 - (void)windowWillClose:(NSNotification*)notification {
     (void)notification;
     if (self.owner) self.owner->closed = 1u;
@@ -105,6 +110,7 @@ int32_t stolas_macos_open(StolasMacosWindow* out_win, uint32_t width, uint32_t h
                                                            defer:NO];
         if (!window) return STOLAS_ERR_ALLOC;
 
+        window.releasedWhenClosed = NO; /* The default adds a release on close that ARC does not count */
         window.title = title ? [NSString stringWithUTF8String:title] : @"Stolas Window";
         window.acceptsMouseMovedEvents = YES;
         [window center];
@@ -172,7 +178,8 @@ uint32_t stolas_macos_drain_events(
                 uint32_t btn = (et == NSEventTypeLeftMouseDown || et == NSEventTypeLeftMouseUp) ? STOLAS_MOUSE_LEFT :
                                ((et == NSEventTypeRightMouseDown || et == NSEventTypeRightMouseUp) ? STOLAS_MOUSE_RIGHT : STOLAS_MOUSE_MIDDLE);
                 const int is_up = (et == NSEventTypeLeftMouseUp || et == NSEventTypeRightMouseUp || et == NSEventTypeOtherMouseUp);
-                if (out_events && count < max_events) {
+                /* Skip title bar presses: AppKit can consume their release, which leaves the button held */
+                if (out_events && count < max_events && (is_up || win->mouse_y >= 0.0f)) {
                     out_events[count++] = (StolasInputEvent){
                         STOLAS_EVENT_POINTER_BTN, is_up ? (btn | STOLAS_MOUSE_RELEASE_BIT) : btn, win->mouse_x, win->mouse_y
                     };
@@ -191,13 +198,13 @@ uint32_t stolas_macos_drain_events(
                         sk, win->mouse_x, win->mouse_y
                     };
                 }
-                if (et == NSEventTypeKeyDown && (win->key_modifiers & (STOLAS_MOD_CTRL | STOLAS_MOD_ALT)) == 0u) {
-                    NSString* s = ev.characters;
-                    if (s && s.length > 0 && out_events && count < max_events) {
-                        unichar ch = [s characterAtIndex:0];
-                        if (ch >= 32 && ch <= 126) {
+                if (et == NSEventTypeKeyDown) {
+                    NSString* s = ev.characters; /* Two characters when a dead key does not combine with this one */
+                    for (NSUInteger i = 0u; i < s.length && out_events && count < max_events; ++i) {
+                        const uint32_t ch = stolas_macos_to_ascii([s characterAtIndex:i], win->key_modifiers);
+                        if (ch != 0u) {
                             out_events[count++] = (StolasInputEvent){
-                                STOLAS_EVENT_TEXT_CHAR, (uint32_t)ch, win->mouse_x, win->mouse_y
+                                STOLAS_EVENT_TEXT_CHAR, ch, win->mouse_x, win->mouse_y
                             };
                         }
                     }
@@ -213,7 +220,7 @@ uint32_t stolas_macos_drain_events(
         out_events[count++] = (StolasInputEvent){ STOLAS_EVENT_FOCUS_LOST, 0u, win->mouse_x, win->mouse_y };
     }
     if (out_resized) { *out_resized = win->resized; win->resized = 0u; }
-    if (out_closed)  { *out_closed  = win->closed; }
+    if (out_closed)  { *out_closed  = win->closed;  win->closed  = 0u; }
     return count;
 }
 
