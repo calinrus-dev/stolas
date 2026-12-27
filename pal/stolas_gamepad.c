@@ -115,6 +115,7 @@ uint32_t stolas_pad_diff_state(
 
 typedef struct LinuxPadSlot {
     int            fd;
+    char           dev_name[32];
     StolasPadState live;
     StolasPadState prev;
     struct input_absinfo abs_info[6];
@@ -162,11 +163,19 @@ static void linux_pad_scan(StolasGamepadHost* h) {
     struct dirent* ent;
     while ((ent = readdir(dir)) != NULL) {
         if (strncmp(ent->d_name, "event", 5u) != 0) continue;
+        int already_open = 0;
         uint32_t free_idx = STOLAS_PAD_MAX_COUNT;
         for (uint32_t i = 0u; i < STOLAS_PAD_MAX_COUNT; ++i) {
-            if (h->slots[i].fd < 0) { free_idx = i; break; }
+            if (h->slots[i].fd >= 0) {
+                if (strcmp(h->slots[i].dev_name, ent->d_name) == 0) {
+                    already_open = 1;
+                    break;
+                }
+            } else if (free_idx >= STOLAS_PAD_MAX_COUNT) {
+                free_idx = i;
+            }
         }
-        if (free_idx >= STOLAS_PAD_MAX_COUNT) break;
+        if (already_open || free_idx >= STOLAS_PAD_MAX_COUNT) continue;
         char path[280];
         (void)snprintf(path, sizeof(path), "/dev/input/%s", ent->d_name);
         int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
@@ -175,6 +184,7 @@ static void linux_pad_scan(StolasGamepadHost* h) {
         LinuxPadSlot* s = &h->slots[free_idx];
         memset(s, 0, sizeof(*s));
         s->fd = fd;
+        (void)snprintf(s->dev_name, sizeof(s->dev_name), "%.31s", ent->d_name);
         s->live.connected = 1u;
         const uint16_t abs_codes[6] = { ABS_X, ABS_Y, ABS_RX, ABS_RY, ABS_Z, ABS_RZ };
         for (uint32_t a = 0u; a < 6u; ++a) {
@@ -214,6 +224,7 @@ uint32_t stolas_gamepad_poll(StolasGamepadHost* host, StolasInputEvent* out_even
                     if (errno == EAGAIN || errno == EWOULDBLOCK) break;
                     close(s->fd);
                     s->fd = -1;
+                    s->dev_name[0] = '\0';
                     memset(&s->live, 0, sizeof(s->live));
                     break;
                 }
@@ -290,6 +301,7 @@ struct StolasGamepadHost {
     HMODULE            lib;
     PFN_XInputGetState get_state;
     StolasPadState     prev[STOLAS_PAD_MAX_COUNT];
+    uint32_t           probe_ticks;
 };
 
 StolasGamepadHost* stolas_gamepad_create(void) {
@@ -312,8 +324,11 @@ void stolas_gamepad_destroy(StolasGamepadHost* host) {
 
 uint32_t stolas_gamepad_poll(StolasGamepadHost* host, StolasInputEvent* out_events, uint32_t max_events) {
     if (!host || !host->get_state || !out_events || max_events == 0u) return 0u;
+    const uint32_t tick = host->probe_ticks++;
+    const int probe_disconnected = (tick % 120u) == 0u;
     uint32_t total = 0u;
     for (DWORD i = 0u; i < STOLAS_PAD_MAX_COUNT && total < max_events; ++i) {
+        if (!host->prev[i].connected && !probe_disconnected) continue;
         StolasPadState next;
         memset(&next, 0, sizeof(next));
         StolasXInputState xs;
