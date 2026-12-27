@@ -15,6 +15,11 @@
 #if !defined(_WIN32)
   #include <stdatomic.h>
   #include <unistd.h>
+#else
+  #ifndef WIN32_LEAN_AND_MEAN
+    #define WIN32_LEAN_AND_MEAN
+  #endif
+  #include <windows.h>
 #endif
 
 extern void* KGEN_CompilerRT_AlignedAlloc(size_t alignment, size_t size);
@@ -91,6 +96,34 @@ static int test_x11_keys_and_focus(void) {
         if (got[i].kind != want[i][0] || got[i].code != want[i][1]) return 1;
     }
     return 0;
+}
+#endif
+
+#if defined(_WIN32)
+typedef struct WinJobStressCtx {
+    volatile LONG64 sum;
+    volatile LONG   worker_mask;
+} WinJobStressCtx;
+
+static void win_job_fn_4arg(void* ctx_p, uint32_t begin, uint32_t end, uint32_t wid) {
+    WinJobStressCtx* c = (WinJobStressCtx*)ctx_p;
+    LONG64 local = 0;
+    for (uint32_t i = begin; i < end; ++i) local += (LONG64)(i + 1u);
+    (void)InterlockedExchangeAdd64(&c->sum, local);
+    if (wid < 32u) (void)InterlockedOr(&c->worker_mask, (LONG)(1u << wid));
+}
+
+static void win_work_fn_5arg(uint32_t begin, uint32_t end, uint32_t wid, void* ctx_p) {
+    WinJobStressCtx* c = (WinJobStressCtx*)ctx_p;
+    LONG64 local = 0;
+    for (uint32_t i = begin; i < end; ++i) local += (LONG64)(i + 1u);
+    (void)InterlockedExchangeAdd64(&c->sum, local);
+    if (wid < 32u) (void)InterlockedOr(&c->worker_mask, (LONG)(1u << wid));
+}
+
+static void win_work_fn_recursive(uint32_t begin, uint32_t end, uint32_t wid, void* ctx_p) {
+    (void)wid;
+    stolas_work_pool_dispatch(win_work_fn_5arg, ctx_p, end - begin, 4u, 4u);
 }
 #endif
 
@@ -223,7 +256,24 @@ int main(void) {
     stolas_job_pool_shutdown();
     printf("PASS STOLAS_PAL | abi+keys+kgen+cow+dlpack+io+mpmc+dekker_jobs(threads=%u) OK\n", thr);
 #else
-    printf("PASS STOLAS_PAL WIN64 | abi+keys+kgen+cow+dlpack+io OK\n");
+    (void)stolas_job_pool_init_with_threads(8u);
+    WinJobStressCtx jctx = { 0, 0 };
+    const uint32_t N = 50000u;
+    const LONG64 expected = (LONG64)(((uint64_t)N * (uint64_t)(N + 1u)) / 2ULL);
+    void* fn_ptr = NULL;
+    StolasJobFn fn4 = win_job_fn_4arg;
+    memcpy(&fn_ptr, &fn4, sizeof(fn_ptr));
+    stolas_job_pool_dispatch(fn_ptr, &jctx, N, 64u);
+    if (InterlockedCompareExchange64(&jctx.sum, 0, 0) != expected) { fprintf(stderr, "FAIL: win32 4-arg job_pool sum\n"); return 1; }
+    (void)InterlockedExchange64(&jctx.sum, 0);
+    stolas_work_pool_dispatch(win_work_fn_5arg, &jctx, N, 64u, 4u);
+    if (InterlockedCompareExchange64(&jctx.sum, 0, 0) != expected) { fprintf(stderr, "FAIL: win32 5-arg work_pool sum\n"); return 1; }
+    (void)InterlockedExchange64(&jctx.sum, 0);
+    stolas_work_pool_dispatch(win_work_fn_recursive, &jctx, 64u, 16u, 4u);
+    if (InterlockedCompareExchange64(&jctx.sum, 0, 0) == 0) { fprintf(stderr, "FAIL: win32 recursive dispatch\n"); return 1; }
+    const uint32_t thr = stolas_job_pool_thread_count();
+    stolas_job_pool_shutdown();
+    printf("PASS STOLAS_PAL WIN64 | abi+keys+kgen+cow+dlpack+io+dekker_jobs(threads=%u) OK\n", thr);
 #endif
     return 0;
 }
