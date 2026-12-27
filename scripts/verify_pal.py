@@ -16,6 +16,7 @@ OUT = ROOT / "build" / "verify"
 PAL_SOURCES = [
     "stolas_os.c",
     "stolas_jobs.c",
+    "stolas_gamepad.c",
     "stolas_wayland.c",
     "stolas_xcb.c",
     "stolas_vk_alloc.c",
@@ -56,7 +57,7 @@ def main() -> int:
     is_macos = platform.system() == "Darwin"
     flags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wpedantic", "-O2", f"-I{PAL}"]
     san = ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
-    libs = ["-lpthread", "-ldl"]
+    libs = ["-lpthread", "-ldl", "-lm"]
     extra_objs: list[str] = []
     if is_macos:
         macos_obj = OUT / "stolas_macos.o"
