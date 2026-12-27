@@ -43,10 +43,11 @@ extern "C" {
 #define STOLAS_EVENT_TEXT_CHAR      5u
 #define STOLAS_EVENT_POINTER_SCROLL 6u
 #define STOLAS_EVENT_KEY_UP         7u
-#define STOLAS_EVENT_FOCUS_LOST     8u /* Release held keys and buttons: their own events went elsewhere */
+#define STOLAS_EVENT_FOCUS_LOST     8u /* Release held keys and buttons: their own events went elsewhere. Ends pointer capture */
 #define STOLAS_EVENT_GAMEPAD_BTN    9u /* code=STOLAS_PAD_BTN_*, x=1.0 pressed / 0.0 released, y=pad_index */
 #define STOLAS_EVENT_GAMEPAD_AXIS   10u /* code=STOLAS_PAD_AXIS_*, x=normalized value, y=pad_index */
 #define STOLAS_EVENT_GAMEPAD_CONN   11u /* code=pad_index, x=1.0 connected / 0.0 disconnected */
+#define STOLAS_EVENT_POINTER_DELTA  12u /* Replaces POINTER_MOV during pointer capture: x=dx, y=dy in the same pixels */
 
 /* Standard gamepad button and axis codes */
 /* Face buttons go by position, as in XInput: A bottom, B right, X left, Y top */

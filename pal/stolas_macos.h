@@ -26,6 +26,10 @@ typedef struct StolasMacosWindow {
     uint32_t resized;
     uint32_t closed;
     uint32_t focus_lost;
+    uint32_t pointer_captured;
+    uint32_t skip_delta;
+    uint32_t fullscreen;      /* Once the animation ends */
+    uint32_t fullscreen_busy; /* While it runs */
 } StolasMacosWindow;
 
 /* ASCII text for one UTF-16 unit of a key press, or 0. Option composes characters on European
@@ -45,6 +49,11 @@ uint32_t stolas_macos_drain_events(
     int32_t            wait_idle
 );
 void     stolas_macos_set_cursor(StolasMacosWindow* win, uint32_t cursor_shape);
+/* Hides and stops the pointer and turns its motion into STOLAS_EVENT_POINTER_DELTA. Resigning key and closing the window
+ * release it too. Fails with STOLAS_ERR_IO unless the window is key. Hosts can call it every frame. */
+int32_t  stolas_macos_set_pointer_capture(StolasMacosWindow* win, int32_t captured);
+/* Does nothing while the animation of an earlier change runs. */
+void     stolas_macos_set_fullscreen(StolasMacosWindow* win, int32_t fullscreen);
 void     stolas_macos_close(StolasMacosWindow* win);
 
 #ifdef __cplusplus

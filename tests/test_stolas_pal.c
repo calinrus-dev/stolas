@@ -8,6 +8,7 @@
 #include "stolas_keys.h"
 #include "stolas_macos.h"
 #include "stolas_os.h"
+#include "stolas_pointer.h"
 #include "stolas_wayland.h"
 #include "stolas_xcb.h"
 
@@ -106,7 +107,150 @@ static int test_x11_keys_and_focus(void) {
     }
     return 0;
 }
+
+/* An X server that shows a window of 400x200 at (100, 50), with the pointer at (10, 20) in it. */
+static struct {
+    uint32_t            seq;     /* Of the last request */
+    uint8_t             status;  /* It answers to GrabPointer */
+    uint8_t             grabbed;
+    int16_t             warp[2];
+    uint32_t            sent;
+    uint32_t            read;
+    xcb_generic_event_t events[8];
+} g_xsrv;
+
+static int32_t xsrv_flush(xcb_connection_t* c) { (void)c; return 1; }
+
+static xcb_void_cookie_t xsrv_grab(
+    xcb_connection_t* c, uint8_t owner_events, uint32_t win, uint16_t mask, uint8_t pointer_mode, uint8_t keyboard_mode,
+    uint32_t confine_to, uint32_t cursor, uint32_t time
+) {
+    (void)c; (void)owner_events; (void)win; (void)mask; (void)pointer_mode; (void)keyboard_mode; (void)confine_to; (void)cursor; (void)time;
+    g_xsrv.grabbed = g_xsrv.status == 0u;
+    return (xcb_void_cookie_t){ ++g_xsrv.seq };
+}
+
+static xcb_void_cookie_t xsrv_ungrab(xcb_connection_t* c, uint32_t time) {
+    (void)c; (void)time;
+    g_xsrv.grabbed = 0u;
+    return (xcb_void_cookie_t){ ++g_xsrv.seq };
+}
+
+static xcb_void_cookie_t xsrv_query(xcb_connection_t* c, uint32_t win) {
+    (void)c; (void)win;
+    return (xcb_void_cookie_t){ ++g_xsrv.seq };
+}
+
+static xcb_void_cookie_t xsrv_warp(
+    xcb_connection_t* c, uint32_t src, uint32_t dst, int16_t sx, int16_t sy, uint16_t sw, uint16_t sh, int16_t x, int16_t y
+) {
+    (void)c; (void)src; (void)dst; (void)sx; (void)sy; (void)sw; (void)sh;
+    g_xsrv.warp[0] = x;
+    g_xsrv.warp[1] = y;
+    return (xcb_void_cookie_t){ ++g_xsrv.seq };
+}
+
+/* One reply fits both requests: the status of GrabPointer and the positions of QueryPointer are in different places. */
+static void* xsrv_reply(xcb_connection_t* c, uint32_t seq, void** error) {
+    static const int16_t positions[4] = { 110, 70, 10, 20 };
+    uint8_t* reply = (uint8_t*)calloc(1u, 32u);
+    (void)c; (void)seq; (void)error;
+    if (!reply) abort();
+    reply[1] = g_xsrv.status;
+    memcpy(reply + 16, positions, sizeof(positions));
+    return reply;
+}
+
+static void xsrv_send(uint8_t type, uint32_t seq, int16_t x, int16_t y) {
+    const xcb_pointer_event_t pe = {
+        .response_type = type, .detail = 1u, .root_x = x, .root_y = y, .event_x = (int16_t)(x - 100), .event_y = (int16_t)(y - 50)
+    };
+    xcb_generic_event_t* ev = &g_xsrv.events[g_xsrv.sent++ % 8u];
+    memcpy(ev, &pe, sizeof(pe));
+    ev->full_sequence = seq;
+}
+
+static xcb_generic_event_t* xsrv_poll(xcb_connection_t* c) {
+    (void)c;
+    if (g_xsrv.read == g_xsrv.sent) return NULL;
+    xcb_generic_event_t* ev = (xcb_generic_event_t*)malloc(sizeof(xcb_generic_event_t));
+    if (!ev) abort();
+    *ev = g_xsrv.events[g_xsrv.read++ % 8u];
+    return ev;
+}
+
+/* Returns the number of the first check that fails. */
+static int test_x11_capture(void) {
+    enum { FOCUS_IN = 9, FOCUS_OUT = 10, MOTION = 6, PRESS = 4 };
+    StolasInputEvent got[8];
+    StolasXcbWindow w;
+    memset(&w, 0, sizeof(w));
+    memset(&g_xsrv, 0, sizeof(g_xsrv));
+    w.conn = (xcb_connection_t*)&g_xsrv;
+    w.width = 400u;
+    w.height = 200u;
+    w.flush = xsrv_flush;
+    w.poll_for_event = xsrv_poll;
+    w.wait_for_reply = xsrv_reply;
+    w.capture.grab_pointer = xsrv_grab;
+    w.capture.ungrab_pointer = xsrv_ungrab;
+    w.capture.query_pointer = xsrv_query;
+    w.capture.warp_pointer = xsrv_warp;
+    w.capture.screen[0] = 1000;
+    w.capture.screen[1] = 600;
+
+    g_xsrv.status = 1u; /* Another client holds the pointer */
+    if (stolas_xcb_set_pointer_capture(&w, 1) != STOLAS_ERR_IO || w.pointer_captured) return 1;
+    g_xsrv.status = 0u;
+    if (stolas_xcb_set_pointer_capture(&w, 1) != STOLAS_OK || !w.pointer_captured || !g_xsrv.grabbed) return 2;
+    if (g_xsrv.warp[0] != 200 || g_xsrv.warp[1] != 100) return 3;
+    uint32_t warp = g_xsrv.seq;
+    if (stolas_xcb_set_pointer_capture(&w, 1) != STOLAS_OK || g_xsrv.seq != warp) return 4;
+
+    xsrv_send(MOTION, warp - 2u, 480, 240); /* Before the capture */
+    xsrv_send(MOTION, warp - 1u, 300, 150); /* The mouse gets to the middle first: +190, +80 */
+    xsrv_send(MOTION, warp, 305, 155);      /* +5, +5, on its way when the server moved the pointer */
+    xsrv_send(MOTION, warp, 300, 150);      /* The warp */
+    xsrv_send(MOTION, warp, 307, 150);
+    xsrv_send(MOTION, warp, 300, 150);      /* Back through the middle */
+    xsrv_send(MOTION, warp, 300, 143);
+    if (stolas_xcb_drain_events(&w, got, 8u, NULL, NULL) != 1u) return 5;
+    if (got[0].kind != STOLAS_EVENT_POINTER_DELTA || got[0].x != 195.0f || got[0].y != 78.0f) return 6;
+
+    warp = g_xsrv.seq; /* Back to the middle */
+    xsrv_send(MOTION, warp, 300, 150);
+    xsrv_send(PRESS, warp, 300, 150);
+    xsrv_send(FOCUS_OUT, warp, 0, 0);
+    xsrv_send(MOTION, warp, 290, 150); /* Before the release */
+    if (stolas_xcb_drain_events(&w, got, 8u, NULL, NULL) != 2u) return 7;
+    if (got[0].kind != STOLAS_EVENT_POINTER_BTN || got[0].x != 10.0f || got[0].y != 20.0f) return 8;
+    if (got[1].kind != STOLAS_EVENT_FOCUS_LOST || w.pointer_captured || g_xsrv.grabbed) return 9;
+    if (g_xsrv.warp[0] != 10 || g_xsrv.warp[1] != 20 || w.mouse_x != 10.0f || w.mouse_y != 20.0f) return 10;
+
+    if (stolas_xcb_set_pointer_capture(&w, 1) != STOLAS_ERR_IO) return 11;
+    xsrv_send(FOCUS_IN, g_xsrv.seq, 0, 0);
+    if (stolas_xcb_drain_events(&w, got, 8u, NULL, NULL) != 0u) return 12;
+    if (stolas_xcb_set_pointer_capture(&w, 1) != STOLAS_OK || stolas_xcb_set_pointer_capture(&w, 0) != STOLAS_OK) return 13;
+    if (w.pointer_captured || g_xsrv.grabbed) return 14;
+    return 0;
+}
 #endif
+
+/* Captured motion is one event until something else happens, and a full buffer still takes it. */
+static int test_push_delta(void) {
+    StolasInputEvent evs[3];
+    uint32_t n = stolas_push_delta(evs, 0u, 3u, 0.0f, 0.0f);
+    if (n != 0u) return 1;
+    n = stolas_push_delta(evs, n, 3u, 2.0f, 0.5f);
+    n = stolas_push_delta(evs, n, 3u, -3.0f, 0.25f);
+    if (n != 1u || evs[0].kind != STOLAS_EVENT_POINTER_DELTA || evs[0].x != -1.0f || evs[0].y != 0.75f) return 1;
+    evs[n++] = (StolasInputEvent){ STOLAS_EVENT_POINTER_BTN, STOLAS_MOUSE_LEFT, 0.0f, 0.0f };
+    n = stolas_push_delta(evs, n, 3u, 4.0f, 0.0f);
+    n = stolas_push_delta(evs, n, 3u, 4.0f, 0.0f);
+    if (n != 3u || evs[0].x != -1.0f || evs[2].x != 8.0f) return 1;
+    evs[2].kind = STOLAS_EVENT_KEY;
+    return stolas_push_delta(evs, n, 3u, 1.0f, 0.0f) != 3u || evs[2].x != 8.0f;
+}
 
 /* Pad 1 goes through these states in order; want holds the events each change has to produce. */
 typedef struct PadStep {
@@ -362,8 +506,11 @@ int main(void) {
         fprintf(stderr, "FAIL: macOS text translation\n");
         return 1;
     }
+    if (test_push_delta() != 0) { fprintf(stderr, "FAIL: captured motion queue\n"); return 1; }
 #if defined(__linux__)
     if (test_x11_keys_and_focus() != 0) { fprintf(stderr, "FAIL: X11 keys and focus\n"); return 1; }
+    const int capture_check = test_x11_capture();
+    if (capture_check != 0) { fprintf(stderr, "FAIL: X11 pointer capture, check %d\n", capture_check); return 1; }
 #endif
 
     /* 1b. Gamepad normalization, deadzone, edge deltas & disconnect cleanup */
@@ -514,6 +661,8 @@ int main(void) {
 #if defined(__APPLE__)
     /* Verify macOS Cocoa symbols link cleanly without opening a GUI window on CI */
     stolas_macos_set_cursor(NULL, STOLAS_CURSOR_DEFAULT);
+    stolas_macos_set_fullscreen(NULL, 1);
+    if (stolas_macos_set_pointer_capture(NULL, 1) != STOLAS_ERR_INVALID) { fprintf(stderr, "FAIL: macOS capture without a window\n"); return 1; }
     stolas_macos_close(NULL);
 #endif
     const uint32_t thr = stolas_job_pool_thread_count();

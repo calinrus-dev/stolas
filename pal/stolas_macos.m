@@ -1,13 +1,23 @@
 #if defined(__APPLE__)
 
 #import <Cocoa/Cocoa.h>
+#import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/CAMetalLayer.h>
 #include "stolas_macos.h"
+#include "stolas_pointer.h"
 #include <string.h>
 
 @interface StolasWindowDelegate : NSObject <NSWindowDelegate>
 @property (nonatomic, assign) StolasMacosWindow* owner;
 @end
+
+/* AppKit counts hide and unhide, so only a capture may be undone. */
+static void stolas_macos_release_pointer(StolasMacosWindow* win) {
+    if (!win->pointer_captured) return;
+    win->pointer_captured = 0u;
+    CGAssociateMouseAndMouseCursorPosition(1);
+    [NSCursor unhide];
+}
 
 @implementation StolasWindowDelegate
 - (BOOL)windowShouldClose:(NSWindow*)sender {
@@ -21,7 +31,39 @@
 }
 - (void)windowDidResignKey:(NSNotification*)notification {
     (void)notification;
-    if (self.owner) self.owner->focus_lost = 1u;
+    if (!self.owner) return;
+    stolas_macos_release_pointer(self.owner);
+    self.owner->focus_lost = 1u;
+}
+- (void)windowWillEnterFullScreen:(NSNotification*)notification {
+    (void)notification;
+    if (self.owner) self.owner->fullscreen_busy = 1u;
+}
+- (void)windowWillExitFullScreen:(NSNotification*)notification {
+    (void)notification;
+    if (self.owner) self.owner->fullscreen_busy = 1u;
+}
+- (void)windowDidEnterFullScreen:(NSNotification*)notification {
+    (void)notification;
+    [self endFullscreenTransition];
+}
+- (void)windowDidExitFullScreen:(NSNotification*)notification {
+    (void)notification;
+    [self endFullscreenTransition];
+}
+- (void)windowDidFailToEnterFullScreen:(NSWindow*)window {
+    (void)window;
+    [self endFullscreenTransition];
+}
+- (void)windowDidFailToExitFullScreen:(NSWindow*)window {
+    (void)window;
+    [self endFullscreenTransition];
+}
+- (void)endFullscreenTransition {
+    if (!self.owner || !self.owner->ns_window) return;
+    NSWindow* w = (__bridge NSWindow*)self.owner->ns_window;
+    self.owner->fullscreen_busy = 0u;
+    self.owner->fullscreen      = (w.styleMask & NSWindowStyleMaskFullScreen) != 0 ? 1u : 0u;
 }
 - (void)windowDidResize:(NSNotification*)notification {
     (void)notification;
@@ -112,6 +154,7 @@ int32_t stolas_macos_open(StolasMacosWindow* out_win, uint32_t width, uint32_t h
 
         window.releasedWhenClosed = NO; /* The default adds a release on close that ARC does not count */
         window.title = title ? [NSString stringWithUTF8String:title] : @"Stolas Window";
+        window.collectionBehavior |= NSWindowCollectionBehaviorFullScreenPrimary; /* toggleFullScreen: needs it */
         window.acceptsMouseMovedEvents = YES;
         [window center];
 
@@ -167,9 +210,15 @@ uint32_t stolas_macos_drain_events(
             const NSEventType et = ev.type;
             if (et == NSEventTypeMouseMoved || et == NSEventTypeLeftMouseDragged ||
                 et == NSEventTypeRightMouseDragged || et == NSEventTypeOtherMouseDragged) {
-                stolas_macos_update_mouse(win, w, ev);
-                if (out_events && count < max_events) {
-                    out_events[count++] = (StolasInputEvent){ STOLAS_EVENT_POINTER_MOV, 0u, win->mouse_x, win->mouse_y };
+                if (win->pointer_captured) {
+                    const float sc = win->dpi_scale > 0.5f ? win->dpi_scale : 1.0f;
+                    if (win->skip_delta) win->skip_delta = 0u;
+                    else count = stolas_push_delta(out_events, count, out_events ? max_events : 0u, (float)ev.deltaX * sc, (float)ev.deltaY * sc);
+                } else {
+                    stolas_macos_update_mouse(win, w, ev);
+                    if (out_events && count < max_events) {
+                        out_events[count++] = (StolasInputEvent){ STOLAS_EVENT_POINTER_MOV, 0u, win->mouse_x, win->mouse_y };
+                    }
                 }
             } else if (et == NSEventTypeLeftMouseDown || et == NSEventTypeLeftMouseUp ||
                        et == NSEventTypeRightMouseDown || et == NSEventTypeRightMouseUp ||
@@ -243,9 +292,49 @@ void stolas_macos_set_cursor(StolasMacosWindow* win, uint32_t cursor_shape) {
     }
 }
 
+int32_t stolas_macos_set_pointer_capture(StolasMacosWindow* win, int32_t captured) {
+    if (!win || !win->ns_window) return STOLAS_ERR_INVALID;
+    if ((captured != 0) == (win->pointer_captured != 0u)) return STOLAS_OK;
+    @autoreleasepool {
+        if (!captured) {
+            stolas_macos_release_pointer(win);
+            return STOLAS_OK;
+        }
+        NSWindow* w = (__bridge NSWindow*)win->ns_window;
+        if (!w.keyWindow) return STOLAS_ERR_IO;
+        const NSRect view = w.contentView.frame;
+        win->skip_delta = 0u;
+        if (!NSPointInRect(w.mouseLocationOutsideOfEventStream, view)) {
+            /* The pointer stands still from here on, and clicks go to whatever it is over */
+            const float sc = win->dpi_scale > 0.5f ? win->dpi_scale : 1.0f;
+            const NSRect on_screen = [w convertRectToScreen:view];
+            CGWarpMouseCursorPosition(CGPointMake(
+                NSMidX(on_screen), CGDisplayBounds(CGMainDisplayID()).size.height - NSMidY(on_screen)
+            ));
+            win->mouse_x    = (float)view.size.width * 0.5f * sc;
+            win->mouse_y    = (float)view.size.height * 0.5f * sc;
+            win->skip_delta = 1u; /* The next event counts the warp as motion */
+        }
+        CGAssociateMouseAndMouseCursorPosition(0);
+        [NSCursor hide];
+        win->pointer_captured = 1u;
+    }
+    return STOLAS_OK;
+}
+
+void stolas_macos_set_fullscreen(StolasMacosWindow* win, int32_t fullscreen) {
+    if (!win || !win->ns_window || win->fullscreen_busy) return;
+    @autoreleasepool {
+        NSWindow* w = (__bridge NSWindow*)win->ns_window;
+        const int now = (w.styleMask & NSWindowStyleMaskFullScreen) != 0;
+        if (now != (fullscreen != 0)) [w toggleFullScreen:nil];
+    }
+}
+
 void stolas_macos_close(StolasMacosWindow* win) {
     if (!win) return;
     @autoreleasepool {
+        stolas_macos_release_pointer(win);
         if (win->ns_window) {
             NSWindow* w = (__bridge_transfer NSWindow*)win->ns_window;
             w.delegate = nil;

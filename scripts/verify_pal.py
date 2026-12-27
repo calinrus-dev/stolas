@@ -28,6 +28,23 @@ def run(cmd: list[str], env: dict[str, str] | None = None) -> None:
     subprocess.run(cmd, cwd=ROOT, env=env, check=True)
 
 
+def run_on_xvfb(test: Path, env: dict[str, str]) -> None:
+    """Runs a test on an X server of its own, away from the pointer and the focus of the desktop."""
+    ready, server_end = os.pipe()
+    server = subprocess.Popen(
+        ["Xvfb", "-displayfd", str(server_end), "-screen", "0", "1280x800x24", "-nolisten", "tcp"],
+        pass_fds=[server_end], stderr=subprocess.DEVNULL,
+    )
+    os.close(server_end)
+    try:
+        with os.fdopen(ready) as pipe:
+            display = pipe.readline().strip()
+        run([str(test), f":{display}"], env=env)
+    finally:
+        server.terminate()
+        server.wait()
+
+
 def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     pal_srcs = [str(PAL / s) for s in PAL_SOURCES]
@@ -72,6 +89,17 @@ def main() -> int:
 
     run([cc, *flags, *san, str(ROOT / "tests" / "test_stolas_tlsf.c"), str(PAL / "stolas_vk_alloc.c"), "-o", str(tlsf_bin)], env=env)
     run([str(tlsf_bin)], env=env)
+
+    if not is_macos:
+        wayland_bin = OUT / "test_stolas_wayland"
+        run([cc, *flags, *san, str(ROOT / "tests" / "test_stolas_wayland.c"), *libs, "-o", str(wayland_bin)], env=env)
+        run([str(wayland_bin)], env=env)
+        x11_bin = OUT / "test_stolas_x11"
+        run([cc, *flags, *san, str(ROOT / "tests" / "test_stolas_x11.c"), *libs, "-o", str(x11_bin)], env=env)
+        if shutil.which("Xvfb"):
+            run_on_xvfb(x11_bin, env)
+        else:
+            print("SKIP STOLAS_X11 | Xvfb not found on PATH")
 
     # Also build static library build/libstolas_pal.a for external C/Mojo consumers
     ar = shutil.which("llvm-ar") or shutil.which("ar")
