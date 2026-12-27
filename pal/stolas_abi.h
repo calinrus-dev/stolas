@@ -44,6 +44,36 @@ extern "C" {
 #define STOLAS_EVENT_POINTER_SCROLL 6u
 #define STOLAS_EVENT_KEY_UP         7u
 #define STOLAS_EVENT_FOCUS_LOST     8u /* Release held keys and buttons: their own events went elsewhere */
+#define STOLAS_EVENT_GAMEPAD_BTN    9u /* code=STOLAS_PAD_BTN_*, x=1.0 pressed / 0.0 released, y=pad_index */
+#define STOLAS_EVENT_GAMEPAD_AXIS   10u /* code=STOLAS_PAD_AXIS_*, x=normalized value, y=pad_index */
+#define STOLAS_EVENT_GAMEPAD_CONN   11u /* code=pad_index, x=1.0 connected / 0.0 disconnected */
+
+/* Standard gamepad button and axis codes */
+#define STOLAS_PAD_MAX_COUNT  4u
+#define STOLAS_PAD_BTN_A      0u
+#define STOLAS_PAD_BTN_B      1u
+#define STOLAS_PAD_BTN_X      2u
+#define STOLAS_PAD_BTN_Y      3u
+#define STOLAS_PAD_BTN_LB     4u
+#define STOLAS_PAD_BTN_RB     5u
+#define STOLAS_PAD_BTN_BACK   6u
+#define STOLAS_PAD_BTN_START  7u
+#define STOLAS_PAD_BTN_GUIDE  8u
+#define STOLAS_PAD_BTN_LS     9u
+#define STOLAS_PAD_BTN_RS     10u
+#define STOLAS_PAD_BTN_UP     11u
+#define STOLAS_PAD_BTN_DOWN   12u
+#define STOLAS_PAD_BTN_LEFT   13u
+#define STOLAS_PAD_BTN_RIGHT  14u
+#define STOLAS_PAD_BTN_COUNT  15u
+
+#define STOLAS_PAD_AXIS_LX    0u
+#define STOLAS_PAD_AXIS_LY    1u
+#define STOLAS_PAD_AXIS_RX    2u
+#define STOLAS_PAD_AXIS_RY    3u
+#define STOLAS_PAD_AXIS_LT    4u
+#define STOLAS_PAD_AXIS_RT    5u
+#define STOLAS_PAD_AXIS_COUNT 6u
 
 /* Normalized cross-platform key codes (letters use ASCII 'A'..'Z', digits '0'..'9') */
 #define STOLAS_KEY_NONE      0u

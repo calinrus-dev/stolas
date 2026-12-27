@@ -1,4 +1,5 @@
 #include "stolas_abi.h"
+#include "stolas_gamepad.h"
 #include "stolas_jobs.h"
 #include "stolas_keys.h"
 #include "stolas_os.h"
@@ -143,6 +144,43 @@ int main(void) {
 #if defined(__linux__)
     if (test_x11_keys_and_focus() != 0) { fprintf(stderr, "FAIL: X11 keys and focus\n"); return 1; }
 #endif
+
+    /* 1b. Gamepad normalization, deadzone, edge deltas & disconnect cleanup */
+    {
+        if (stolas_pad_normalize_stick(0, -32768, 32767, 0.15f) != 0.0f ||
+            stolas_pad_normalize_stick(32767, -32768, 32767, 0.15f) < 0.99f ||
+            stolas_pad_normalize_stick(-32768, -32768, 32767, 0.15f) > -0.99f ||
+            stolas_pad_normalize_trigger(10, 0, 255, 0.10f) != 0.0f ||
+            stolas_pad_normalize_trigger(255, 0, 255, 0.10f) < 0.99f) {
+            fprintf(stderr, "FAIL: gamepad normalization\n");
+            return 1;
+        }
+        StolasPadState prev, next;
+        memset(&prev, 0, sizeof(prev));
+        memset(&next, 0, sizeof(next));
+        StolasInputEvent evs[16];
+        next.connected = 1u;
+        next.buttons = (1u << STOLAS_PAD_BTN_A);
+        next.axes[STOLAS_PAD_AXIS_LX] = 0.75f;
+        uint32_t ne = stolas_pad_diff_state(0u, &prev, &next, evs, 16u);
+        if (ne != 3u || evs[0].kind != STOLAS_EVENT_GAMEPAD_CONN || evs[1].kind != STOLAS_EVENT_GAMEPAD_BTN ||
+            evs[1].code != STOLAS_PAD_BTN_A || evs[1].x != 1.0f || evs[2].kind != STOLAS_EVENT_GAMEPAD_AXIS) {
+            fprintf(stderr, "FAIL: gamepad connect/btn/axis diff\n");
+            return 1;
+        }
+        memset(&next, 0, sizeof(next));
+        ne = stolas_pad_diff_state(0u, &prev, &next, evs, 16u);
+        if (ne != 3u || evs[0].kind != STOLAS_EVENT_GAMEPAD_CONN || evs[0].x != 0.0f ||
+            evs[1].kind != STOLAS_EVENT_GAMEPAD_BTN || evs[1].x != 0.0f ||
+            evs[2].kind != STOLAS_EVENT_GAMEPAD_AXIS || evs[2].x != 0.0f) {
+            fprintf(stderr, "FAIL: gamepad disconnect cleanup\n");
+            return 1;
+        }
+        StolasGamepadHost* pad = stolas_gamepad_create();
+        if (!pad) { fprintf(stderr, "FAIL: stolas_gamepad_create\n"); return 1; }
+        (void)stolas_gamepad_poll(pad, evs, 16u);
+        stolas_gamepad_destroy(pad);
+    }
 
     /* 2. KGEN aligned alloc + CoW buffer + DLPack v1.0 */
     void* km = KGEN_CompilerRT_AlignedAlloc(64u, 4096u);
