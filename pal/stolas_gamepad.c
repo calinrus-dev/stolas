@@ -33,7 +33,7 @@ float stolas_pad_normalize_trigger(int32_t raw, int32_t min_val, int32_t max_val
     return (float)((v - dz) / (1.0 - dz));
 }
 
-static void push_pad_event(
+static int push_pad_event(
     StolasInputEvent* out_events,
     uint32_t          max_events,
     uint32_t*         io_count,
@@ -42,12 +42,13 @@ static void push_pad_event(
     float             x,
     float             y
 ) {
-    if (*io_count >= max_events) return;
+    if (*io_count >= max_events) return 0;
     StolasInputEvent* e = &out_events[(*io_count)++];
     e->kind = kind;
     e->code = code;
     e->x    = x;
     e->y    = y;
+    return 1;
 }
 
 uint32_t stolas_pad_diff_state(
@@ -62,41 +63,26 @@ uint32_t stolas_pad_diff_state(
     const float pf = (float)pad_index;
 
     if (prev_state->connected != next_state->connected) {
-        push_pad_event(out_events, max_events, &count, STOLAS_EVENT_GAMEPAD_CONN,
-                       pad_index, next_state->connected ? 1.0f : 0.0f, 0.0f);
-        if (!next_state->connected) {
-            for (uint32_t b = 0u; b < STOLAS_PAD_BTN_COUNT; ++b) {
-                if ((prev_state->buttons & (1u << b)) != 0u) {
-                    push_pad_event(out_events, max_events, &count, STOLAS_EVENT_GAMEPAD_BTN, b, 0.0f, pf);
-                }
-            }
-            for (uint32_t a = 0u; a < STOLAS_PAD_AXIS_COUNT; ++a) {
-                if (fabsf(prev_state->axes[a]) > STOLAS_PAD_AXIS_EPS) {
-                    push_pad_event(out_events, max_events, &count, STOLAS_EVENT_GAMEPAD_AXIS, a, 0.0f, pf);
-                }
-            }
-            memset(prev_state, 0, sizeof(*prev_state));
-            return count;
-        }
+        if (!push_pad_event(out_events, max_events, &count, STOLAS_EVENT_GAMEPAD_CONN,
+                            pad_index, next_state->connected ? 1.0f : 0.0f, 0.0f)) return count;
         prev_state->connected = next_state->connected;
     }
 
-    if (!next_state->connected) return count;
-
-    const uint32_t changed = prev_state->buttons ^ next_state->buttons;
+    /* A disconnected pad holds nothing, so what it left down is released */
+    const uint32_t held = next_state->connected ? next_state->buttons : 0u;
     for (uint32_t b = 0u; b < STOLAS_PAD_BTN_COUNT; ++b) {
         const uint32_t bit = 1u << b;
-        if ((changed & bit) != 0u) {
-            const float pressed = ((next_state->buttons & bit) != 0u) ? 1.0f : 0.0f;
-            push_pad_event(out_events, max_events, &count, STOLAS_EVENT_GAMEPAD_BTN, b, pressed, pf);
+        if (((prev_state->buttons ^ held) & bit) != 0u) {
+            const float pressed = ((held & bit) != 0u) ? 1.0f : 0.0f;
+            if (!push_pad_event(out_events, max_events, &count, STOLAS_EVENT_GAMEPAD_BTN, b, pressed, pf)) return count;
+            prev_state->buttons ^= bit;
         }
     }
-    prev_state->buttons = next_state->buttons;
 
     for (uint32_t a = 0u; a < STOLAS_PAD_AXIS_COUNT; ++a) {
-        const float nv = next_state->axes[a];
+        const float nv = next_state->connected ? next_state->axes[a] : 0.0f;
         if (fabsf(nv - prev_state->axes[a]) > STOLAS_PAD_AXIS_EPS || (nv == 0.0f && prev_state->axes[a] != 0.0f)) {
-            push_pad_event(out_events, max_events, &count, STOLAS_EVENT_GAMEPAD_AXIS, a, nv, pf);
+            if (!push_pad_event(out_events, max_events, &count, STOLAS_EVENT_GAMEPAD_AXIS, a, nv, pf)) return count;
             prev_state->axes[a] = nv;
         }
     }
@@ -115,6 +101,7 @@ uint32_t stolas_pad_diff_state(
 
 typedef struct LinuxPadSlot {
     int            fd;
+    uint16_t       vendor;
     char           dev_name[32];
     StolasPadState live;
     StolasPadState prev;
@@ -127,12 +114,18 @@ struct StolasGamepadHost {
     uint32_t     scan_ticks;
 };
 
-static int map_evdev_pad_btn(uint16_t code, uint32_t* out_btn) {
+/*
+ * linux/input-event-codes.h aliases BTN_X to BTN_NORTH and BTN_Y to BTN_WEST. The PlayStation and Nintendo
+ * drivers report the position, so the left button is BTN_WEST. xpad, which also serves third-party pads
+ * under their own vendor ids, reports the printed letter: the left button is X and arrives as BTN_NORTH.
+ */
+static int map_evdev_pad_btn(uint16_t vendor, uint16_t code, uint32_t* out_btn) {
+    const int by_position = vendor == 0x054Cu /* Sony */ || vendor == 0x057Eu /* Nintendo */;
     switch (code) {
         case BTN_SOUTH:      *out_btn = STOLAS_PAD_BTN_A; return 1;
         case BTN_EAST:       *out_btn = STOLAS_PAD_BTN_B; return 1;
-        case BTN_NORTH:      *out_btn = STOLAS_PAD_BTN_X; return 1;
-        case BTN_WEST:       *out_btn = STOLAS_PAD_BTN_Y; return 1;
+        case BTN_NORTH:      *out_btn = by_position ? STOLAS_PAD_BTN_Y : STOLAS_PAD_BTN_X; return 1;
+        case BTN_WEST:       *out_btn = by_position ? STOLAS_PAD_BTN_X : STOLAS_PAD_BTN_Y; return 1;
         case BTN_TL:         *out_btn = STOLAS_PAD_BTN_LB; return 1;
         case BTN_TR:         *out_btn = STOLAS_PAD_BTN_RB; return 1;
         case BTN_SELECT:     *out_btn = STOLAS_PAD_BTN_BACK; return 1;
@@ -148,13 +141,76 @@ static int map_evdev_pad_btn(uint16_t code, uint32_t* out_btn) {
     }
 }
 
+typedef unsigned long EvdevKeyBits[(KEY_MAX + 8 * sizeof(unsigned long)) / (8 * sizeof(unsigned long))];
+
+static int evdev_key_bit(const unsigned long* keys, uint32_t code) {
+    const unsigned long word_idx = code / (8u * sizeof(unsigned long));
+    const unsigned long bit_idx  = code % (8u * sizeof(unsigned long));
+    return ((keys[word_idx] >> bit_idx) & 1UL) != 0UL;
+}
+
 static int evdev_is_gamepad(int fd) {
-    unsigned long keys[(KEY_MAX + 8 * sizeof(unsigned long)) / (8 * sizeof(unsigned long))];
+    EvdevKeyBits keys;
     memset(keys, 0, sizeof(keys));
     if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) < 0) return 0;
-    const unsigned long word_idx = BTN_SOUTH / (8u * sizeof(unsigned long));
-    const unsigned long bit_idx  = BTN_SOUTH % (8u * sizeof(unsigned long));
-    return ((keys[word_idx] >> bit_idx) & 1UL) != 0UL;
+    return evdev_key_bit(keys, BTN_SOUTH);
+}
+
+static void linux_pad_apply(LinuxPadSlot* s, uint16_t type, uint16_t code, int32_t value) {
+    if (type == EV_KEY) {
+        uint32_t btn = 0u;
+        if (map_evdev_pad_btn(s->vendor, code, &btn)) {
+            if (value) s->live.buttons |= (1u << btn);
+            else s->live.buttons &= ~(1u << btn);
+        }
+    } else if (type == EV_ABS) {
+        int a = -1;
+        int is_trig = 0;
+        switch (code) {
+            case ABS_X:  a = (int)STOLAS_PAD_AXIS_LX; break;
+            case ABS_Y:  a = (int)STOLAS_PAD_AXIS_LY; break;
+            case ABS_RX: a = (int)STOLAS_PAD_AXIS_RX; break;
+            case ABS_RY: a = (int)STOLAS_PAD_AXIS_RY; break;
+            case ABS_Z:  a = (int)STOLAS_PAD_AXIS_LT; is_trig = 1; break;
+            case ABS_RZ: a = (int)STOLAS_PAD_AXIS_RT; is_trig = 1; break;
+            case ABS_HAT0X:
+                s->live.buttons &= ~((1u << STOLAS_PAD_BTN_LEFT) | (1u << STOLAS_PAD_BTN_RIGHT));
+                if (value < 0) s->live.buttons |= (1u << STOLAS_PAD_BTN_LEFT);
+                else if (value > 0) s->live.buttons |= (1u << STOLAS_PAD_BTN_RIGHT);
+                break;
+            case ABS_HAT0Y:
+                s->live.buttons &= ~((1u << STOLAS_PAD_BTN_UP) | (1u << STOLAS_PAD_BTN_DOWN));
+                if (value < 0) s->live.buttons |= (1u << STOLAS_PAD_BTN_UP);
+                else if (value > 0) s->live.buttons |= (1u << STOLAS_PAD_BTN_DOWN);
+                break;
+            default: break;
+        }
+        if (a >= 0 && s->has_abs[a]) {
+            s->live.axes[a] = is_trig
+                ? stolas_pad_normalize_trigger(value, s->abs_info[a].minimum, s->abs_info[a].maximum, 0.05f)
+                : stolas_pad_normalize_stick(value, s->abs_info[a].minimum, s->abs_info[a].maximum, 0.12f);
+        }
+    }
+}
+
+/*
+ * SYN_DROPPED means the queue overflowed and its events are lost, releases included. The kernel still has
+ * the current state. Call with the queue drained: queued events are older than what these ioctls return.
+ */
+static void linux_pad_resync(LinuxPadSlot* s) {
+    static const uint16_t abs_codes[8] = { ABS_X, ABS_Y, ABS_RX, ABS_RY, ABS_Z, ABS_RZ, ABS_HAT0X, ABS_HAT0Y };
+    EvdevKeyBits keys;
+    memset(keys, 0, sizeof(keys));
+    if (ioctl(s->fd, EVIOCGKEY(sizeof(keys)), keys) < 0) return;
+    s->live.buttons = 0u;
+    for (uint32_t i = 0u; i < 8u; ++i) {
+        struct input_absinfo info;
+        if (ioctl(s->fd, EVIOCGABS(abs_codes[i]), &info) == 0) linux_pad_apply(s, EV_ABS, abs_codes[i], info.value);
+    }
+    /* Keys go last: a pad whose D-pad is made of keys reads its missing hats as centered */
+    for (uint16_t code = 0u; code <= KEY_MAX; ++code) {
+        if (evdev_key_bit(keys, code)) linux_pad_apply(s, EV_KEY, code, 1);
+    }
 }
 
 static void linux_pad_scan(StolasGamepadHost* h) {
@@ -182,8 +238,12 @@ static void linux_pad_scan(StolasGamepadHost* h) {
         if (fd < 0) continue;
         if (!evdev_is_gamepad(fd)) { close(fd); continue; }
         LinuxPadSlot* s = &h->slots[free_idx];
+        const StolasPadState prev = s->prev; /* May still owe releases of the pad that left this slot */
         memset(s, 0, sizeof(*s));
+        s->prev = prev;
         s->fd = fd;
+        struct input_id id;
+        if (ioctl(fd, EVIOCGID, &id) == 0) s->vendor = id.vendor;
         (void)snprintf(s->dev_name, sizeof(s->dev_name), "%.31s", ent->d_name);
         s->live.connected = 1u;
         const uint16_t abs_codes[6] = { ABS_X, ABS_Y, ABS_RX, ABS_RY, ABS_Z, ABS_RZ };
@@ -214,14 +274,21 @@ uint32_t stolas_gamepad_poll(StolasGamepadHost* host, StolasInputEvent* out_even
     if (!host || !out_events || max_events == 0u) return 0u;
     if ((++host->scan_ticks % 120u) == 0u) linux_pad_scan(host);
     uint32_t total = 0u;
-    for (uint32_t i = 0u; i < STOLAS_PAD_MAX_COUNT && total < max_events; ++i) {
+    for (uint32_t i = 0u; i < STOLAS_PAD_MAX_COUNT; ++i) {
         LinuxPadSlot* s = &host->slots[i];
+        /* What the last call had no room for goes first: a release read now would cancel its pending press */
+        total += stolas_pad_diff_state(i, &s->prev, &s->live, out_events + total, max_events - total);
+        if (total == max_events) break;
         if (s->fd >= 0) {
             struct input_event evs[16];
+            int dropped = 0;
             for (;;) {
                 ssize_t n = read(s->fd, evs, sizeof(evs));
                 if (n < 0) {
-                    if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+                    if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                        if (dropped) linux_pad_resync(s);
+                        break;
+                    }
                     close(s->fd);
                     s->fd = -1;
                     s->dev_name[0] = '\0';
@@ -231,40 +298,8 @@ uint32_t stolas_gamepad_poll(StolasGamepadHost* host, StolasInputEvent* out_even
                 if (n == 0) break;
                 const size_t cnt = (size_t)n / sizeof(evs[0]);
                 for (size_t k = 0u; k < cnt; ++k) {
-                    if (evs[k].type == EV_KEY) {
-                        uint32_t btn = 0u;
-                        if (map_evdev_pad_btn(evs[k].code, &btn)) {
-                            if (evs[k].value) s->live.buttons |= (1u << btn);
-                            else s->live.buttons &= ~(1u << btn);
-                        }
-                    } else if (evs[k].type == EV_ABS) {
-                        int a = -1;
-                        int is_trig = 0;
-                        switch (evs[k].code) {
-                            case ABS_X:  a = (int)STOLAS_PAD_AXIS_LX; break;
-                            case ABS_Y:  a = (int)STOLAS_PAD_AXIS_LY; break;
-                            case ABS_RX: a = (int)STOLAS_PAD_AXIS_RX; break;
-                            case ABS_RY: a = (int)STOLAS_PAD_AXIS_RY; break;
-                            case ABS_Z:  a = (int)STOLAS_PAD_AXIS_LT; is_trig = 1; break;
-                            case ABS_RZ: a = (int)STOLAS_PAD_AXIS_RT; is_trig = 1; break;
-                            case ABS_HAT0X:
-                                s->live.buttons &= ~((1u << STOLAS_PAD_BTN_LEFT) | (1u << STOLAS_PAD_BTN_RIGHT));
-                                if (evs[k].value < 0) s->live.buttons |= (1u << STOLAS_PAD_BTN_LEFT);
-                                else if (evs[k].value > 0) s->live.buttons |= (1u << STOLAS_PAD_BTN_RIGHT);
-                                break;
-                            case ABS_HAT0Y:
-                                s->live.buttons &= ~((1u << STOLAS_PAD_BTN_UP) | (1u << STOLAS_PAD_BTN_DOWN));
-                                if (evs[k].value < 0) s->live.buttons |= (1u << STOLAS_PAD_BTN_UP);
-                                else if (evs[k].value > 0) s->live.buttons |= (1u << STOLAS_PAD_BTN_DOWN);
-                                break;
-                            default: break;
-                        }
-                        if (a >= 0 && s->has_abs[a]) {
-                            s->live.axes[a] = is_trig
-                                ? stolas_pad_normalize_trigger(evs[k].value, s->abs_info[a].minimum, s->abs_info[a].maximum, 0.05f)
-                                : stolas_pad_normalize_stick(evs[k].value, s->abs_info[a].minimum, s->abs_info[a].maximum, 0.12f);
-                        }
-                    }
+                    if (evs[k].type == EV_SYN && evs[k].code == SYN_DROPPED) dropped = 1;
+                    linux_pad_apply(s, evs[k].type, evs[k].code, evs[k].value);
                 }
             }
         }
@@ -300,6 +335,7 @@ typedef DWORD (WINAPI *PFN_XInputGetState)(DWORD dwUserIndex, StolasXInputState*
 struct StolasGamepadHost {
     HMODULE            lib;
     PFN_XInputGetState get_state;
+    StolasPadState     live[STOLAS_PAD_MAX_COUNT];
     StolasPadState     prev[STOLAS_PAD_MAX_COUNT];
     uint32_t           probe_ticks;
 };
@@ -327,7 +363,10 @@ uint32_t stolas_gamepad_poll(StolasGamepadHost* host, StolasInputEvent* out_even
     const uint32_t tick = host->probe_ticks++;
     const int probe_disconnected = (tick % 120u) == 0u;
     uint32_t total = 0u;
-    for (DWORD i = 0u; i < STOLAS_PAD_MAX_COUNT && total < max_events; ++i) {
+    for (DWORD i = 0u; i < STOLAS_PAD_MAX_COUNT; ++i) {
+        /* What the last call had no room for goes first: a release read now would cancel its pending press */
+        total += stolas_pad_diff_state((uint32_t)i, &host->prev[i], &host->live[i], out_events + total, max_events - total);
+        if (total == max_events) break;
         if (!host->prev[i].connected && !probe_disconnected) continue;
         StolasPadState next;
         memset(&next, 0, sizeof(next));
@@ -357,6 +396,7 @@ uint32_t stolas_gamepad_poll(StolasGamepadHost* host, StolasInputEvent* out_even
             next.axes[STOLAS_PAD_AXIS_LT] = stolas_pad_normalize_trigger(xs.Gamepad.bLeftTrigger, 0, 255, 0.05f);
             next.axes[STOLAS_PAD_AXIS_RT] = stolas_pad_normalize_trigger(xs.Gamepad.bRightTrigger, 0, 255, 0.05f);
         }
+        host->live[i] = next;
         total += stolas_pad_diff_state((uint32_t)i, &host->prev[i], &next, out_events + total, max_events - total);
     }
     return total;
