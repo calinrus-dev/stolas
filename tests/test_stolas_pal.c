@@ -1,3 +1,7 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+  #define _GNU_SOURCE
+#endif
+
 #include "stolas_abi.h"
 #include "stolas_gamepad.h"
 #include "stolas_jobs.h"
@@ -19,6 +23,12 @@
     #define WIN32_LEAN_AND_MEAN
   #endif
   #include <windows.h>
+#endif
+#if defined(__linux__)
+  #include <dirent.h>
+  #include <fcntl.h>
+  #include <linux/input.h>
+  #include <stdarg.h>
 #endif
 
 extern void* KGEN_CompilerRT_AlignedAlloc(size_t alignment, size_t size);
@@ -95,6 +105,212 @@ static int test_x11_keys_and_focus(void) {
         if (got[i].kind != want[i][0] || got[i].code != want[i][1]) return 1;
     }
     return 0;
+}
+#endif
+
+/* Pad 1 goes through these states in order; want holds the events each change has to produce. */
+typedef struct PadStep {
+    const char*      name;
+    StolasPadState   now;
+    uint32_t         count;
+    StolasInputEvent want[5];
+} PadStep;
+
+#define PAD_BIT(btn) (1u << (btn))
+
+static const PadStep g_pad_steps[] = {
+    { "connect with two presses", { 1u, PAD_BIT(STOLAS_PAD_BTN_A) | PAD_BIT(STOLAS_PAD_BTN_B), { 0.0f } }, 3u, {
+        { STOLAS_EVENT_GAMEPAD_CONN, 1u, 1.0f, 0.0f },
+        { STOLAS_EVENT_GAMEPAD_BTN, STOLAS_PAD_BTN_A, 1.0f, 1.0f },
+        { STOLAS_EVENT_GAMEPAD_BTN, STOLAS_PAD_BTN_B, 1.0f, 1.0f },
+    } },
+    { "release and press", { 1u, PAD_BIT(STOLAS_PAD_BTN_B) | PAD_BIT(STOLAS_PAD_BTN_X), { 0.0f } }, 2u, {
+        { STOLAS_EVENT_GAMEPAD_BTN, STOLAS_PAD_BTN_A, 0.0f, 1.0f },
+        { STOLAS_EVENT_GAMEPAD_BTN, STOLAS_PAD_BTN_X, 1.0f, 1.0f },
+    } },
+    { "stick and trigger", { 1u, PAD_BIT(STOLAS_PAD_BTN_B) | PAD_BIT(STOLAS_PAD_BTN_X),
+                             { 0.75f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f } }, 2u, {
+        { STOLAS_EVENT_GAMEPAD_AXIS, STOLAS_PAD_AXIS_LX, 0.75f, 1.0f },
+        { STOLAS_EVENT_GAMEPAD_AXIS, STOLAS_PAD_AXIS_RT, 1.0f, 1.0f },
+    } },
+    { "disconnect", { 0u, 0u, { 0.0f } }, 5u, {
+        { STOLAS_EVENT_GAMEPAD_CONN, 1u, 0.0f, 0.0f },
+        { STOLAS_EVENT_GAMEPAD_BTN, STOLAS_PAD_BTN_B, 0.0f, 1.0f },
+        { STOLAS_EVENT_GAMEPAD_BTN, STOLAS_PAD_BTN_X, 0.0f, 1.0f },
+        { STOLAS_EVENT_GAMEPAD_AXIS, STOLAS_PAD_AXIS_LX, 0.0f, 1.0f },
+        { STOLAS_EVENT_GAMEPAD_AXIS, STOLAS_PAD_AXIS_RT, 0.0f, 1.0f },
+    } },
+};
+
+/* With room for one event per call, every change still arrives once and in order. */
+static int test_pad_full_queue(void) {
+    int fails = 0;
+    StolasPadState told;
+    memset(&told, 0, sizeof(told));
+    for (size_t s = 0u; s < sizeof(g_pad_steps) / sizeof(g_pad_steps[0]); ++s) {
+        const PadStep* step = &g_pad_steps[s];
+        for (uint32_t i = 0u; i <= step->count; ++i) {
+            StolasInputEvent got;
+            const uint32_t n = stolas_pad_diff_state(1u, &told, &step->now, &got, 1u);
+            const int ok = (i == step->count) ? (n == 0u)
+                                              : (n == 1u && memcmp(&got, &step->want[i], sizeof(got)) == 0);
+            if (!ok) {
+                fprintf(stderr, "FAIL: gamepad %s, event %u with a full queue\n", step->name, i);
+                ++fails;
+                break;
+            }
+        }
+        told = step->now;
+    }
+    return fails;
+}
+
+#if defined(__linux__)
+/*
+ * One evdev gamepad without hardware. The definitions below replace the libc ones in this binary, so the
+ * host finds its pad here: the event queue is a pipe and the ioctls answer with the state the kernel holds.
+ */
+static struct {
+    int      queue[2];
+    int      fd;     /* The host's end of the queue */
+    uint32_t listed;
+    uint16_t vendor; /* 0 while no pad is plugged in */
+    uint16_t held;   /* The one key that is down */
+    int32_t  stick;  /* ABS_X, from -100 to 100 */
+} g_pad;
+
+DIR* opendir(const char* name) { (void)name; g_pad.listed = 0u; return (DIR*)&g_pad; }
+int  closedir(DIR* dir) { (void)dir; return 0; }
+
+struct dirent* readdir(DIR* dir) {
+    static struct dirent node = { .d_name = "event0" };
+    (void)dir;
+    return (g_pad.vendor != 0u && g_pad.listed++ == 0u) ? &node : NULL;
+}
+
+int open(const char* path, int flags, ...) {
+    if (strcmp(path, "/dev/input/event0") == 0) return g_pad.fd = dup(g_pad.queue[0]);
+    va_list ap;
+    va_start(ap, flags);
+    const unsigned int mode = (flags & O_CREAT) ? va_arg(ap, unsigned int) : 0u;
+    va_end(ap);
+    return openat(AT_FDCWD, path, flags, mode);
+}
+
+int ioctl(int fd, unsigned long request, ...) {
+    va_list ap;
+    va_start(ap, request);
+    void* out = va_arg(ap, void*);
+    va_end(ap);
+    (void)fd;
+    memset(out, 0, _IOC_SIZE(request));
+    uint8_t* bits = (uint8_t*)out;
+    const uint32_t nr = _IOC_NR(request);
+    if (nr == _IOC_NR(EVIOCGID)) {
+        ((struct input_id*)out)->vendor = g_pad.vendor;
+    } else if (nr == _IOC_NR(EVIOCGBIT(EV_KEY, 0))) {
+        bits[BTN_SOUTH / 8] = (uint8_t)(1u << (BTN_SOUTH % 8));
+    } else if (nr == _IOC_NR(EVIOCGKEY(0))) {
+        bits[g_pad.held / 8] = (uint8_t)(1u << (g_pad.held % 8));
+    } else if (nr == _IOC_NR(EVIOCGABS(ABS_X))) {
+        *(struct input_absinfo*)out = (struct input_absinfo){ .value = g_pad.stick, .minimum = -100, .maximum = 100 };
+    }
+    return 0;
+}
+
+static void pad_send(uint16_t type, uint16_t code, int32_t value) {
+    struct input_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type  = type;
+    ev.code  = code;
+    ev.value = value;
+    if (write(g_pad.queue[1], &ev, sizeof(ev)) != (ssize_t)sizeof(ev)) abort();
+}
+
+/* Polls with room for a single event and checks that it is this one. */
+static int pad_next(StolasGamepadHost* host, uint32_t kind, uint32_t code, float x) {
+    StolasInputEvent ev;
+    return stolas_gamepad_poll(host, &ev, 1u) == 1u && ev.kind == kind && ev.code == code && ev.x == x;
+}
+
+static StolasGamepadHost* pad_plug(uint16_t vendor) {
+    memset(&g_pad, 0, sizeof(g_pad));
+    g_pad.vendor = vendor;
+    if (pipe2(g_pad.queue, O_NONBLOCK) != 0) abort();
+    StolasGamepadHost* host = stolas_gamepad_create();
+    if (!host || !pad_next(host, STOLAS_EVENT_GAMEPAD_CONN, 0u, 1.0f)) abort();
+    return host;
+}
+
+static void pad_unplug(StolasGamepadHost* host) {
+    stolas_gamepad_destroy(host);
+    close(g_pad.queue[0]);
+    close(g_pad.queue[1]);
+    g_pad.vendor = 0u;
+}
+
+static int test_evdev_pad(void) {
+    /* Left and top face buttons as each kernel driver reports them. */
+    static const struct { const char* name; uint16_t vendor, left, top; } pads[3] = {
+        { "PlayStation", 0x054Cu, BTN_WEST, BTN_NORTH },
+        { "Nintendo", 0x057Eu, BTN_WEST, BTN_NORTH },
+        { "Xbox", 0x045Eu, BTN_X, BTN_Y },
+    };
+    const uint32_t btn = STOLAS_EVENT_GAMEPAD_BTN;
+    int fails = 0;
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        StolasGamepadHost* host = pad_plug(pads[i].vendor);
+        pad_send(EV_KEY, pads[i].left, 1);
+        int ok = pad_next(host, btn, STOLAS_PAD_BTN_X, 1.0f);
+        pad_send(EV_KEY, pads[i].top, 1);
+        ok = pad_next(host, btn, STOLAS_PAD_BTN_Y, 1.0f) && ok;
+        if (!ok) { fprintf(stderr, "FAIL: evdev face buttons of a %s pad\n", pads[i].name); ++fails; }
+        pad_unplug(host);
+    }
+
+    /* Y is released before there was room to report its press. */
+    StolasGamepadHost* host = pad_plug(0x045Eu);
+    pad_send(EV_KEY, BTN_X, 1);
+    pad_send(EV_KEY, BTN_Y, 1);
+    int ok = pad_next(host, btn, STOLAS_PAD_BTN_X, 1.0f);
+    pad_send(EV_KEY, BTN_Y, 0);
+    if (!ok || !pad_next(host, btn, STOLAS_PAD_BTN_Y, 1.0f) || !pad_next(host, btn, STOLAS_PAD_BTN_Y, 0.0f)) {
+        fprintf(stderr, "FAIL: evdev tap behind a full queue\n");
+        ++fails;
+    }
+    pad_unplug(host);
+
+    /* The overflow took the release of X but left an older press, and the kernel now holds D-pad left and the stick. */
+    host = pad_plug(0x045Eu);
+    pad_send(EV_KEY, BTN_X, 1);
+    ok = pad_next(host, btn, STOLAS_PAD_BTN_X, 1.0f);
+    g_pad.held  = BTN_DPAD_LEFT;
+    g_pad.stick = 100;
+    pad_send(EV_SYN, SYN_DROPPED, 0);
+    pad_send(EV_KEY, BTN_X, 1);
+    pad_send(EV_SYN, SYN_REPORT, 0);
+    if (!ok || !pad_next(host, btn, STOLAS_PAD_BTN_X, 0.0f) || !pad_next(host, btn, STOLAS_PAD_BTN_LEFT, 1.0f) ||
+        !pad_next(host, STOLAS_EVENT_GAMEPAD_AXIS, STOLAS_PAD_AXIS_LX, 1.0f)) {
+        fprintf(stderr, "FAIL: evdev state after SYN_DROPPED\n");
+        ++fails;
+    }
+    pad_unplug(host);
+
+    /* A pad leaves with X down. Whichever poll rescans and reuses its slot, the release still arrives. */
+    for (uint32_t idle = 0u; idle < 130u; ++idle) {
+        StolasInputEvent ev;
+        host = pad_plug(0x045Eu);
+        for (uint32_t i = 0u; i < idle; ++i) (void)stolas_gamepad_poll(host, &ev, 1u);
+        pad_send(EV_KEY, BTN_X, 1);
+        ok = pad_next(host, btn, STOLAS_PAD_BTN_X, 1.0f);
+        if (dup2(g_pad.queue[1], g_pad.fd) < 0) abort(); /* Reading the write end fails, like a node that is gone */
+        ok = pad_next(host, STOLAS_EVENT_GAMEPAD_CONN, 0u, 0.0f) && ok;
+        /* The poll that reuses the slot reports the new pad first */
+        ok = (pad_next(host, btn, STOLAS_PAD_BTN_X, 0.0f) || pad_next(host, btn, STOLAS_PAD_BTN_X, 0.0f)) && ok;
+        pad_unplug(host);
+        if (!ok) { fprintf(stderr, "FAIL: evdev release after unplugging, %u idle polls\n", idle); ++fails; break; }
+    }
+    return fails;
 }
 #endif
 
@@ -185,6 +401,11 @@ int main(void) {
         if (!pad) { fprintf(stderr, "FAIL: stolas_gamepad_create\n"); return 1; }
         (void)stolas_gamepad_poll(pad, evs, 16u);
         stolas_gamepad_destroy(pad);
+        int pad_fails = test_pad_full_queue();
+#if defined(__linux__)
+        pad_fails += test_evdev_pad();
+#endif
+        if (pad_fails != 0) return 1;
     }
 
     /* 2. KGEN aligned alloc + CoW buffer + DLPack v1.0 */

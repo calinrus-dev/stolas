@@ -4,7 +4,7 @@ Stolas provides the C platform code used by [Phoenix](https://github.com/calinru
 
 ## A job pool regression
 
-A small dispatch can leave some workers idle. When the next dispatch uses the full pool, every worker needs to agree on which generation is running. The [regression test](tests/test_stolas_pal.c#L164-L180) alternates 32 and 1,024 items for 600 dispatches, checking the result after each one.
+A small dispatch can leave some workers idle. When the next dispatch uses the full pool, every worker needs to agree on which generation is running. The [regression test](tests/test_stolas_pal.c#L496-L512) alternates 32 and 1,024 items for 600 dispatches, checking the result after each one.
 
 From the repository root, run `pixi run test-pal` with [Pixi](https://pixi.sh/) to exercise the C layer. The [dispatch code](pal/stolas_jobs.c#L256-L322) shows where the mutex and the generation barrier are used.
 
@@ -16,6 +16,7 @@ From the repository root, run `pixi run test-pal` with [Pixi](https://pixi.sh/) 
 | **OS, CoW Buffers, DLPack & Async Queues** | [`pal/stolas_os.h`](pal/stolas_os.h), [`pal/stolas_os.c`](pal/stolas_os.c) | C11 | 64B+ aligned alloc, monotonic clock/RSS, atomic refcounted CoW buffers, zero-copy DLPack v1.0 export, safe `mmap`/pipe reader, 4 MiB chunked & streaming writers, stage threads, bounded MPMC ring queue, async-signal-safe pipe reader (POSIX + Win32). |
 | **Job pool** | [`pal/stolas_jobs.h`](pal/stolas_jobs.h), [`pal/stolas_jobs.c`](pal/stolas_jobs.c) | C11 | Persistent workers and a participating caller. A mutex serializes dispatch. Each worker synchronizes at a generation barrier. |
 | **Native Windowing & Input** | [`pal/stolas_wayland.h`](pal/stolas_wayland.h), [`pal/stolas_xcb.h`](pal/stolas_xcb.h), [`pal/stolas_macos.h`](pal/stolas_macos.h), [`pal/stolas_macos.m`](pal/stolas_macos.m), [`pal/stolas_keys.h`](pal/stolas_keys.h) | C11 / ObjC ARC | Linux runtime `dlopen` Wayland (`wl_display`, `xdg_wm_base`, `wp_cursor_shape_manager_v1`, blocking `epoll` wait) + XCB fallback + unified evdev key/ASCII/modifier mapping + focus loss events; macOS native Cocoa `NSWindow` + `CAMetalLayer` + Retina HiDPI + `NSCursor` + idle wait with `NSDate distantFuture` + cancellable close requests + Option-composed ASCII text. |
+| **Gamepads** | [`pal/stolas_gamepad.h`](pal/stolas_gamepad.h), [`pal/stolas_gamepad.c`](pal/stolas_gamepad.c) | C11 | Linux evdev and Windows XInput polling into normalized button, axis and connection events. Changes that do not fit in the caller's buffer come first in the next poll. `X` is the left face button and `Y` the top one on Xbox, PlayStation and Nintendo pads. |
 | **TLSF GPU VRAM Sub-Allocator** | [`pal/stolas_vk_alloc.h`](pal/stolas_vk_alloc.h), [`pal/stolas_vk_alloc.c`](pal/stolas_vk_alloc.c) | C11 | Pure C11 Two-Level Segregated Fit sub-allocator separating linear device, linear host, optimal image, and transient aliased pools (`0` C++ / VMA deps, verified `0` leaks over 50 churn cycles). |
 | **Freestanding Mojo Runtime Shim** | [`pal/stolas_kgen_shim.c`](pal/stolas_kgen_shim.c) | C11 | Zero-CRT `/NOENTRY` Win64 COFF shim (`memcpy`/`memmove`/`memset`/`__chkstk`/`_fltused` plus freestanding `sinf`/`cosf`/`sin`/`cos`/`sincos` trig shims) and POSIX/Win32 `KGEN_CompilerRT_AlignedAlloc`/`Free`. |
 | **GPU-Agnostic SDF UI Library (`ui`)** | [`src/ui/`](src/ui/) | Mojo 1.3 | Zero-dependency standalone Mojo library: `64 B` instanced SDF primitives (`BACKDROP_BLUR`, `HOVER_REVEAL`), `MUIA0001` `1024x1024` baked SDF font/icon atlas (`UiFontMetrics` + `512x512` embedded fallback), 58 technical icons, Obsidian Dark & Alabaster Light themes, flex Row/Col layout, 16-level clip stack, scroll, splitters, bounded scrubbers, tactile sliders (`ui_slider_f32`), progress bars, critically damped settle-to-idle easing (`ui_ease_towards`), `#RRGGBB`+HSV color picker, deferred Z-overlays. |
@@ -45,7 +46,7 @@ git submodule add https://github.com/calinrus-dev/stolas.git deps/stolas
 mojo run -I deps/stolas/src -I src my_app.mojo
 
 # C11 consumers: add -I deps/stolas/pal and compile only the .c modules you need
-# (stolas_os.c, stolas_jobs.c, stolas_wayland.c, stolas_xcb.c, stolas_vk_alloc.c, stolas_kgen_shim.c)
+# (stolas_os.c, stolas_jobs.c, stolas_gamepad.c, stolas_wayland.c, stolas_xcb.c, stolas_vk_alloc.c, stolas_kgen_shim.c)
 ```
 
 ---

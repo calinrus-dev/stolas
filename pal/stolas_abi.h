@@ -49,6 +49,7 @@ extern "C" {
 #define STOLAS_EVENT_GAMEPAD_CONN   11u /* code=pad_index, x=1.0 connected / 0.0 disconnected */
 
 /* Standard gamepad button and axis codes */
+/* Face buttons go by position, as in XInput: A bottom, B right, X left, Y top */
 #define STOLAS_PAD_MAX_COUNT  4u
 #define STOLAS_PAD_BTN_A      0u
 #define STOLAS_PAD_BTN_B      1u
