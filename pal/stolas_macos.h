@@ -28,7 +28,14 @@ typedef struct StolasMacosWindow {
     uint32_t focus_lost;
 } StolasMacosWindow;
 
+/* ASCII text for one UTF-16 unit of a key press, or 0. Option composes characters on European
+ * layouts; Control and Command, both STOLAS_MOD_CTRL, only start shortcuts. */
+static inline uint32_t stolas_macos_to_ascii(uint32_t unit, uint32_t mods) {
+    return ((mods & STOLAS_MOD_CTRL) == 0u && unit >= 32u && unit <= 126u) ? unit : 0u;
+}
+
 int32_t  stolas_macos_open(StolasMacosWindow* out_win, uint32_t width, uint32_t height, const char* title);
+/* out_closed reports each close request once. The window stays open until stolas_macos_close. */
 uint32_t stolas_macos_drain_events(
     StolasMacosWindow* win,
     StolasInputEvent*  out_events,

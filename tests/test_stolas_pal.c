@@ -2,12 +2,10 @@
 #include "stolas_gamepad.h"
 #include "stolas_jobs.h"
 #include "stolas_keys.h"
+#include "stolas_macos.h"
 #include "stolas_os.h"
 #include "stolas_wayland.h"
 #include "stolas_xcb.h"
-#if defined(__APPLE__)
-  #include "stolas_macos.h"
-#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -139,6 +137,13 @@ int main(void) {
         stolas_evdev_to_ascii(30u, 1u) != 'A' ||
         stolas_evdev_mod_bit(29u) != STOLAS_MOD_CTRL) {
         fprintf(stderr, "FAIL: evdev key translation\n");
+        return 1;
+    }
+    if (stolas_macos_to_ascii('@', STOLAS_MOD_ALT) != '@' ||
+        stolas_macos_to_ascii('s', STOLAS_MOD_CTRL) != 0u ||
+        stolas_macos_to_ascii('@', STOLAS_MOD_CTRL | STOLAS_MOD_ALT) != 0u ||
+        stolas_macos_to_ascii(0x7Fu /* Backspace */, 0u) != 0u) {
+        fprintf(stderr, "FAIL: macOS text translation\n");
         return 1;
     }
 #if defined(__linux__)
