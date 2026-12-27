@@ -7,6 +7,7 @@
  * Strictly <stdint.h> public types only via stolas_abi.h.
  */
 #include "stolas_abi.h"
+#include "stolas_keys.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -32,10 +33,10 @@ typedef struct StolasMacosWindow {
     uint32_t fullscreen_busy; /* While it runs */
 } StolasMacosWindow;
 
-/* ASCII text for one UTF-16 unit of a key press, or 0. Option composes characters on European
+/* ASCII or Latin-1 text for one UTF-16 unit of a key press, or 0. Option composes characters on European
  * layouts; Control and Command, both STOLAS_MOD_CTRL, only start shortcuts. */
-static inline uint32_t stolas_macos_to_ascii(uint32_t unit, uint32_t mods) {
-    return ((mods & STOLAS_MOD_CTRL) == 0u && unit >= 32u && unit <= 126u) ? unit : 0u;
+static inline uint32_t stolas_macos_text_char(uint32_t unit, uint32_t mods) {
+    return ((mods & STOLAS_MOD_CTRL) == 0u && stolas_is_text(unit)) ? unit : 0u;
 }
 
 int32_t  stolas_macos_open(StolasMacosWindow* out_win, uint32_t width, uint32_t height, const char* title);

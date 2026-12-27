@@ -1,5 +1,5 @@
 /*
- * Pointer capture and fullscreen of the Wayland backend without a compositor. The functions below stand in for
+ * Pointer capture, fullscreen and text of the Wayland backend without a compositor. The functions below stand in for
  * libwayland-client and record the requests, and the tests call the listeners with what a compositor sends.
  */
 #include "stolas_wayland.c"
@@ -189,12 +189,77 @@ static int test_fullscreen(void) {
     return 0;
 }
 
+/* Four keys of a Spanish keyboard, as in the text that a compositor sends. */
+static const char g_keymap[] =
+    "xkb_keymap {\n"
+    "xkb_keycodes { <AE02> = 11; <AC01> = 38; <AC10> = 47; <AC11> = 48; };\n"
+    "xkb_types { type \"FOUR_LEVEL_ALPHABETIC\" {\n"
+    "    modifiers = Shift + Lock + Mod5;\n"
+    "    map[Shift] = Level2; map[Lock] = Level2; map[Mod5] = Level3; map[Shift + Mod5] = Level4;\n"
+    "}; };\n"
+    "xkb_compat { };\n"
+    "xkb_symbols {\n"
+    "    key.type = \"FOUR_LEVEL_ALPHABETIC\";\n"
+    "    key <AE02> { [ 2, quotedbl, at, oneeighth ] };\n"
+    "    key <AC01> { [ a, A, ae, AE ] };\n"
+    "    key <AC10> { [ ntilde, Ntilde, asciitilde, dead_doubleacute ] };\n"
+    "    key <AC11> { [ dead_acute, dead_diaeresis, braceleft, dead_caron ] };\n"
+    "};\n"
+    "};\n";
+
+/* Presses an evdev key with these modifiers of XKB held. Returns the text that comes out, or 0. */
+static uint32_t type_key(StolasWaylandWindow* win, uint32_t key, uint32_t mods) {
+    StolasInputEvent got[8];
+    PalWlImpl* w = (PalWlImpl*)win->impl;
+    uint32_t text = 0u;
+    on_kbd_mods(w, w->keyboard, 0u, mods, 0u, 0u, 0u);
+    on_kbd_key(w, w->keyboard, 0u, 0u, key, 1u);
+    on_kbd_key(w, w->keyboard, 0u, 0u, key, 0u);
+    const uint32_t n = drain(win, got);
+    for (uint32_t i = 0u; i < n; ++i) {
+        if (got[i].kind == STOLAS_EVENT_TEXT_CHAR) text = text << 8 | got[i].code;
+    }
+    return text;
+}
+
+static int test_text(void) {
+    enum { KEY_2 = 3, KEY_A = 30, KEY_N_TILDE = 39, KEY_ACUTE = 40, SHIFT = 1, LOCK = 2, CTRL = 4, ALT_GR = 128 };
+    StolasWaylandWindow win;
+    PalWlImpl* w = open_window(&win, 0, 0);
+    if (type_key(&win, KEY_N_TILDE, 0u) != ';' || type_key(&win, KEY_A, SHIFT) != 'A') return 1; /* US legends */
+
+    xkbcommon_open(&w->xkb);
+    if (!w->xkb.context) {
+        puts("SKIP STOLAS_WAYLAND keymap | libxkbcommon.so.0 not found");
+        stolas_wl_close(&win);
+        return 0;
+    }
+    FILE* file = tmpfile();
+    if (!file || fwrite(g_keymap, sizeof(g_keymap), 1u, file) != 1u || fflush(file) != 0) return 2;
+    on_kbd_keymap(w, w->keyboard, 1u, dup(fileno(file)), sizeof(g_keymap));
+    (void)fclose(file);
+    if (!w->xkb.state) return 3;
+
+    if (type_key(&win, KEY_N_TILDE, 0u) != 0xF1u || type_key(&win, KEY_N_TILDE, SHIFT) != 0xD1u) return 4;
+    if (type_key(&win, KEY_N_TILDE, LOCK) != 0xD1u || type_key(&win, KEY_2, ALT_GR) != '@') return 5;
+    if (type_key(&win, KEY_N_TILDE, CTRL) != 0u) return 6;
+    if (type_key(&win, KEY_ACUTE, 0u) != 0u || type_key(&win, KEY_A, 0u) != 0xE1u) return 7;
+    if (type_key(&win, KEY_ACUTE, 0u) != 0u || type_key(&win, KEY_A, SHIFT) != 0xC1u) return 8;
+    if (type_key(&win, KEY_ACUTE, SHIFT) != 0u || type_key(&win, KEY_N_TILDE, 0u) != 0xA8F1u) return 9;
+    if (type_key(&win, KEY_ACUTE, 0u) != 0u) return 10;
+    on_kbd_leave(w, w->keyboard, 0u, w->surface); /* The accent does not wait in another window */
+    if (type_key(&win, KEY_A, 0u) != 'a') return 11;
+    stolas_wl_close(&win);
+    return 0;
+}
+
 int main(void) {
     static const struct { const char* name; int (*run)(void); } tests[] = {
         { "locked pointer", test_locked_pointer },
         { "lock arguments", test_lock_arguments },
         { "compositor without relative motion", test_compositor_without_relative_motion },
         { "fullscreen", test_fullscreen },
+        { "text", test_text },
     };
     int fails = 0;
     for (size_t i = 0u; i < sizeof(tests) / sizeof(tests[0]); ++i) {
@@ -202,6 +267,6 @@ int main(void) {
         if (check != 0) { fprintf(stderr, "FAIL: Wayland %s, check %d\n", tests[i].name, check); ++fails; }
     }
     if (fails != 0) return 1;
-    puts("PASS STOLAS_WAYLAND | locked pointer+fallback+focus loss+fullscreen OK");
+    puts("PASS STOLAS_WAYLAND | locked pointer+fallback+focus loss+fullscreen+text OK");
     return 0;
 }

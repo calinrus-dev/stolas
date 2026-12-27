@@ -250,7 +250,7 @@ uint32_t stolas_macos_drain_events(
                 if (et == NSEventTypeKeyDown) {
                     NSString* s = ev.characters; /* Two characters when a dead key does not combine with this one */
                     for (NSUInteger i = 0u; i < s.length && out_events && count < max_events; ++i) {
-                        const uint32_t ch = stolas_macos_to_ascii([s characterAtIndex:i], win->key_modifiers);
+                        const uint32_t ch = stolas_macos_text_char([s characterAtIndex:i], win->key_modifiers);
                         if (ch != 0u) {
                             out_events[count++] = (StolasInputEvent){
                                 STOLAS_EVENT_TEXT_CHAR, ch, win->mouse_x, win->mouse_y

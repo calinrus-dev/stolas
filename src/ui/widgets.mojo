@@ -30,6 +30,7 @@ from ui.layout import (
     ui_overlay_end,
     ui_push_prim,
 )
+from ui.utf8 import utf8_fit
 
 
 @fieldwise_init
@@ -477,7 +478,8 @@ def ui_text_input(
         ui_input_process_text_edit(ctx.input)
         var click_away = ctx.input.mouse_pressed(UI_BTN_LEFT) and not hov
         if ctx.input.text_edit.changed or ctx.input.text_edit.committed or click_away:
-            var copy_n = min(Int(ctx.input.text_edit.length), max(buf_cap - 1, 0))
+            var ep = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(Pointer(to=ctx.input.text_edit.buf)))
+            var copy_n = utf8_fit(ep, Int(ctx.input.text_edit.length), max(buf_cap - 1, 0))
             for i in range(copy_n):
                 buf_ptr[unsafe_offset=i] = ctx.input.text_edit.buf[i]
             if buf_cap > 0:

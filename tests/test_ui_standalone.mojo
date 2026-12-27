@@ -15,10 +15,11 @@ from ui.ui import (
     ACCENT_COBALT, ACCENT_SAGE, ACCENT_COUNT, UiTheme, ui_set_theme, ui_tooltip,
     ui_parse_hex_color, ui_format_hex_color, ui_hsv_to_rgba8, ui_rgba8_to_hsv,
     UiColorPickerState, ui_color_picker, ui_segmented_3,
-    ui_build_embedded_sdf_atlas, ui_glyph_uv_fp16, ui_measure_text_px,
+    ui_build_embedded_sdf_atlas, ui_glyph_uv_fp16, ui_glyph_metric, ui_measure_text_px, ui_measure_bytes_px,
+    UiFontMetrics, ui_emit_text, ui_emit_text_bytes,
     UI_EVENT_POINTER_MOV, UI_EVENT_POINTER_BTN, UI_EVENT_KEY,
     UI_EVENT_TEXT_CHAR, UI_EVENT_POINTER_SCROLL,
-    UI_KEY_ESC, UI_KEY_ENTER, UI_KEY_BACKSPACE, UI_MOD_SHIFT,
+    UI_KEY_ESC, UI_KEY_ENTER, UI_KEY_BACKSPACE, UI_KEY_DELETE, UI_KEY_LEFT, UI_KEY_RIGHT, UI_KEY_HOME, UI_MOD_SHIFT,
     UI_BTN_LEFT, UI_BTN_RIGHT, UI_BTN_RELEASE_BIT, UI_CURSOR_RESIZE_EW,
     UiInputEvent, UiRect, UiScrollState, UiContext,
     ui_id, ui_split_h, ui_split_v, ui_ctx_init, ui_ctx_destroy,
@@ -203,6 +204,187 @@ def test_layouts_fp16_and_embedded_sdf_atlas() raises:
     assert_true(fp16_to_f32(uv_a[2]) > fp16_to_f32(uv_a[0]))
     assert_true(fp16_to_f32(uv_a[3]) > fp16_to_f32(uv_a[1]))
     assert_true(ui_measure_text_px(String("Stolas"), 14.0) > 40.0)
+
+
+def _is_ink(atlas: List[UInt8], cell: Int, lx: Int, ly: Int) -> Bool:
+    return Int(atlas[(((cell >> 4) * UI_ATLAS_CELL + ly) * UI_ATLAS_W + (cell & 15) * UI_ATLAS_CELL + lx) * 4]) > 128
+
+
+def _count_differences(atlas: List[UInt8], a: Int, b: Int) -> Int:
+    var n = 0
+    for ly in range(UI_ATLAS_CELL):
+        for lx in range(UI_ATLAS_CELL):
+            if _is_ink(atlas, a, lx, ly) != _is_ink(atlas, b, lx, ly):
+                n += 1
+    return n
+
+
+def _has_gap_below_mark(atlas: List[UInt8], cell: Int) -> Bool:
+    """Whether some row without ink has ink above and below."""
+    var above = False; var gap = False
+    for ly in range(UI_ATLAS_CELL):
+        var ink = False
+        for lx in range(UI_ATLAS_CELL):
+            if _is_ink(atlas, cell, lx, ly):
+                ink = True
+        if ink and gap:
+            return True
+        if ink:
+            above = True
+        elif above:
+            gap = True
+    return False
+
+
+def test_latin1_atlas_cells() raises:
+    var atlas = List[UInt8](length=UI_ATLAS_BYTES, fill=0)
+    var ap = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(atlas.unsafe_ptr()))
+    assert_equal(ui_build_embedded_sdf_atlas(ap, UI_ATLAS_W, UI_ATLAS_H), 0)
+
+    assert_equal(_count_differences(atlas, 0xA0, 0), 0)  # U+00A0 is a space
+    for cell in range(0xA1, 0x100):
+        _check_sdf_cell(atlas, cell)
+        for i in range(UI_ATLAS_CELL):  # Nothing reaches the edge of the cell
+            assert_true(not _is_ink(atlas, cell, i, 0) and not _is_ink(atlas, cell, i, UI_ATLAS_CELL - 1))
+            assert_true(not _is_ink(atlas, cell, 0, i) and not _is_ink(atlas, cell, UI_ATLAS_CELL - 1, i))
+        # Unlike every other glyph: the letter without its mark, the box of missing glyphs, the same letter with another mark
+        for other in range(1, 96):
+            assert_true(_count_differences(atlas, cell, other) >= 8)
+        for other in range(0xA1, cell):
+            assert_true(_count_differences(atlas, cell, other) >= 8)
+
+    # Marks above do not touch the letter, except for the ring of the capital A (0xC5)
+    var marked = [
+        0xC0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC8, 0xC9, 0xCA, 0xCB, 0xCC, 0xCD, 0xCE, 0xCF, 0xD1, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6,
+        0xD9, 0xDA, 0xDB, 0xDC, 0xDD, 0xE0, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xE8, 0xE9, 0xEA, 0xEB, 0xEC, 0xED, 0xEE, 0xEF,
+        0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xFF,
+    ]
+    for i in range(len(marked)):
+        assert_true(_has_gap_below_mark(atlas, marked[i]))
+
+    # The cell of a Latin-1 glyph is its codepoint, with the metrics of text
+    var uv = ui_glyph_uv_fp16(0xF1)
+    assert_almost_equal(fp16_to_f32(uv[0]), Float32(32.5 / 512.0), atol=1e-3)
+    assert_almost_equal(fp16_to_f32(uv[1]), Float32(480.5 / 512.0), atol=1e-3)
+    assert_almost_equal(ui_glyph_metric(0xF1).advance_norm, ui_glyph_metric(78).advance_norm, atol=1e-6)
+    assert_almost_equal(ui_glyph_metric(ICON_LAST).advance_norm, Float32(1.0), atol=1e-6)
+
+
+def test_utf8_text_measure_and_quads() raises:
+    # "Hola, nandu! Que tal?" with the signs and accents of Spanish: 23 codepoints in 28 bytes
+    var text = String()
+    text += chr(0xA1); text += "Hola, "; text += chr(0xF1); text += "and"; text += chr(0xFA); text += "! "
+    text += chr(0xBF); text += "Qu"; text += chr(0xE9); text += " tal?"
+    assert_equal(len(text.as_bytes()), 28)
+    assert_almost_equal(ui_measure_text_px(text, 10.0), Float32(142.6), atol=1e-3)
+    assert_almost_equal(ui_measure_text_px(String("Hola"), 10.0), Float32(24.8), atol=1e-3)
+
+    var prims = List[UIPrimitive](capacity=64)
+    for _ in range(64):
+        prims.append(UIPrimitive.panel(0, 0, 0, 0, 0, 0))
+    var pp = Pointer[UIPrimitive, MutUntrackedOrigin](unsafe_from_address=Int(prims.unsafe_ptr()))
+    var count = 0
+    var white = rgba8(255, 255, 255)
+    assert_equal(ui_emit_text(pp, count, 64, 0.0, 0.0, text, 10.0, white, 0.0, 0.0, 800.0, 100.0), 20)
+    var cells = [0xA1, 40, 79, 76, 65, 12, 0xF1, 65, 78, 68, 0xFA, 1, 0xBF, 49, 85, 0xE9, 84, 65, 76, 31]
+    for i in range(20):
+        assert_equal(prims[i].glyph_or_tex_id, UInt32(cells[i]))
+    assert_almost_equal(prims[1].x0, Float32(6.2), atol=1e-4)  # One advance after the two bytes of the first sign
+    assert_almost_equal(prims[19].x0, Float32(136.4), atol=1e-3)
+
+    # A no-break space, the euro sign and a letter cut in half: one advance each, and a box for what has no glyph
+    var odd = [UInt8(0xC2), UInt8(0xA0), UInt8(0xE2), UInt8(0x82), UInt8(0xAC), UInt8(0x41), UInt8(0xC3)]
+    var odd_p = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(odd.unsafe_ptr()))
+    count = 0
+    assert_equal(ui_emit_text_bytes(pp, count, 64, 0.0, 0.0, odd_p, 7, 10.0, white, 0.0, 0.0, 800.0, 100.0), 3)
+    assert_equal(prims[0].glyph_or_tex_id, UInt32(95))
+    assert_equal(prims[1].glyph_or_tex_id, UInt32(33))
+    assert_equal(prims[2].glyph_or_tex_id, UInt32(95))
+    assert_almost_equal(ui_measure_bytes_px(odd_p, 7, 10.0), Float32(24.8), atol=1e-3)
+
+    # A baked font only has advances for ASCII
+    var advances = List[Float32](capacity=96)
+    for i in range(96):
+        advances.append(Float32(0.2) + Float32(i) * Float32(0.01))
+    var m = UiFontMetrics()
+    m.load_baked(Pointer[Float32, ImmAnyOrigin](unsafe_from_address=Int(advances.unsafe_ptr())))
+    assert_almost_equal(m.advance_norm(97), Float32(0.85), atol=1e-5)
+    assert_almost_equal(m.advance_norm(0xE1), m.advance_norm(97), atol=1e-6)
+    assert_almost_equal(m.advance_norm(0xD1), m.advance_norm(78), atol=1e-6)
+    assert_almost_equal(m.advance_norm(0xBF), m.advance_norm(63), atol=1e-6)
+    _ = prims[0]
+    _ = odd[0]
+    _ = advances[0]
+
+
+def _edit_frame(
+    mut ctx: UiContext, prims: Pointer[UIPrimitive, MutUntrackedOrigin], evs: List[UiInputEvent],
+    buf: Pointer[UInt8, MutUntrackedOrigin], mut length: Int32, cap: Int,
+) -> Int:
+    var ep = Pointer[UiInputEvent, ImmAnyOrigin](unsafe_from_address=Int(evs.unsafe_ptr()))
+    ui_begin_frame(ctx, 800.0, 600.0, 1.0, prims, 64, ep, len(evs), 0.1)
+    _ = ui_text_input(ctx, ui_id(String("latin1")), UiRect(10.0, 10.0, 200.0, 24.0), buf, length, cap)
+    return Int(ui_end_frame(ctx))
+
+
+def _assert_text(buf: Pointer[UInt8, MutUntrackedOrigin], length: Int32, want: List[Int]) raises:
+    assert_equal(Int(length), len(want))
+    for i in range(len(want)):
+        assert_equal(Int(buf[unsafe_offset=i]), want[i])
+
+
+def test_latin1_text_edit() raises:
+    var ctx = UiContext()
+    assert_equal(ui_ctx_init(ctx, _mock_alloc, 64), 0)
+    var prims = List[UIPrimitive](capacity=64)
+    for _ in range(64):
+        prims.append(UIPrimitive.panel(0, 0, 0, 0, 0, 0))
+    var pp = Pointer[UIPrimitive, MutUntrackedOrigin](unsafe_from_address=Int(prims.unsafe_ptr()))
+    var bytes = StaticTuple[UInt8, 16](fill=0)
+    var buf = Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=Int(Pointer(to=bytes)))
+    var length: Int32 = 0
+
+    # Focus and type a, n with tilde, b; the last primitive is the caret, three advances after the text starts
+    var evs = List[UiInputEvent](capacity=8)
+    evs.append(UiInputEvent(UI_EVENT_POINTER_BTN, UI_BTN_LEFT, 20.0, 20.0))
+    evs.append(UiInputEvent(UI_EVENT_TEXT_CHAR, 97, 0.0, 0.0))
+    evs.append(UiInputEvent(UI_EVENT_TEXT_CHAR, 0xF1, 0.0, 0.0))
+    evs.append(UiInputEvent(UI_EVENT_TEXT_CHAR, 98, 0.0, 0.0))
+    var n = _edit_frame(ctx, pp, evs, buf, length, 16)
+    _assert_text(buf, length, [97, 0xC3, 0xB1, 98])
+    assert_almost_equal(prims[n - 1].x0, Float32(18.0 + 3.0 * 0.62 * 12.0), atol=1e-3)
+
+    # Backspace takes both bytes of the letter before the cursor
+    evs.clear()
+    evs.append(UiInputEvent(UI_EVENT_KEY, UI_KEY_LEFT, 0.0, 0.0))
+    evs.append(UiInputEvent(UI_EVENT_KEY, UI_KEY_BACKSPACE, 0.0, 0.0))
+    _ = _edit_frame(ctx, pp, evs, buf, length, 16)
+    _assert_text(buf, length, [97, 98])
+
+    # Insert two codepoints in the middle, walk to the second one and delete it
+    evs.clear()
+    evs.append(UiInputEvent(UI_EVENT_TEXT_CHAR, 0xBF, 0.0, 0.0))
+    evs.append(UiInputEvent(UI_EVENT_TEXT_CHAR, 0xE9, 0.0, 0.0))
+    _ = _edit_frame(ctx, pp, evs, buf, length, 16)
+    _assert_text(buf, length, [97, 0xC2, 0xBF, 0xC3, 0xA9, 98])
+    evs.clear()
+    evs.append(UiInputEvent(UI_EVENT_KEY, UI_KEY_HOME, 0.0, 0.0))
+    evs.append(UiInputEvent(UI_EVENT_KEY, UI_KEY_RIGHT, 0.0, 0.0))
+    evs.append(UiInputEvent(UI_EVENT_KEY, UI_KEY_RIGHT, 0.0, 0.0))
+    evs.append(UiInputEvent(UI_EVENT_KEY, UI_KEY_DELETE, 0.0, 0.0))
+    evs.append(UiInputEvent(UI_EVENT_TEXT_CHAR, 0x9F, 0.0, 0.0))  # A control code is not text
+    _ = _edit_frame(ctx, pp, evs, buf, length, 16)
+    _assert_text(buf, length, [97, 0xC2, 0xBF, 98])
+
+    # A host buffer with room for one byte more does not get half a letter
+    evs.clear()
+    evs.append(UiInputEvent(UI_EVENT_TEXT_CHAR, 0xFC, 0.0, 0.0))
+    _ = _edit_frame(ctx, pp, evs, buf, length, 5)
+    _assert_text(buf, length, [97, 0xC2, 0xBF])
+    ui_ctx_destroy(ctx, _mock_free)
+    _ = prims[0]
+    _ = evs[0]
+    _ = bytes[0]
 
 
 def test_layout_clip_culling_scroll_and_overlay() raises:
