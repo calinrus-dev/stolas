@@ -101,13 +101,13 @@ struct UiFontMetrics(Copyable, Movable):
 
     @always_inline
     def advance_norm(self, ch: Int) -> Float32:
-        """Advance of a codepoint. A `.mui` font only has those of ASCII, and Latin-1 takes them from `latin1_base`."""
+        """Advance of a codepoint. A `.mui` font stores ASCII 32..126 in 0..94 and the missing-glyph box in 95."""
         if not self.centered:
             return Float32(0.62)
-        var idx = latin1_base(ch) - 32
-        if idx < 0 or idx >= 96:
-            return Float32(0.54)
         var src = Pointer[Float32, ImmAnyOrigin](unsafe_from_address=Int(Pointer(to=self.advances)))
+        var idx = latin1_base(ch) - 32
+        if idx < 0 or idx >= 95:
+            return src[unsafe_offset=95]
         return src[unsafe_offset=idx]
 
 
@@ -559,8 +559,8 @@ def ui_glyph_uv_fp16(cell_id: UInt32) -> SIMD[DType.uint16, 4]:
 
 @always_inline
 def ui_text_cell(code: Int) -> UInt32:
-    """Atlas cell of a codepoint from U+0021 on, which is the box of cell 95 if the font lacks it."""
-    if code <= 126:
+    """Atlas cell of a codepoint, falling back to the missing-glyph box in cell 95 for unsupported codepoints."""
+    if code >= 32 and code <= 126:
         return UInt32(code - 32)
     return UInt32(code) if code >= LATIN1_FIRST and code <= LATIN1_LAST else UInt32(95)
 
