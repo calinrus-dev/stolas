@@ -4,8 +4,9 @@ Offline High-Resolution SDF Font & Technical Icon Atlas Baker for Stolas UI.
 Bakes a 1024x1024 RGBA8 SDF atlas (16x16 grid of 64x64 cells) + exact glyph advance metrics
 into a compact binary `.mui` file (`MUIA0001`) loaded at runtime via HostIoTable.
 
-- Cells 0..95  : ASCII 32..126 from real geometric sans TTF (Adwaita Sans / Fira Sans / Noto Sans)
+- Cells 0..94  : ASCII 32..126 from real geometric sans TTF (Adwaita Sans / Fira Sans / Noto Sans)
                  with true Euclidean SDF (4x supersampled) & tabular fixed-width digits 0..9!
+- Cell  95     : Analytical missing-glyph box fallback (independent of system TTF .notdef for DEL).
 - Cells 96..159: 64 razor-sharp 64x64 analytical SDF technical icons (uniform 1.45px stroke),
                  including the approved minimalist Raven-Architect M mark & Inspector property icons.
 - Cells 160..255: Latin-1 Supplement (U+00A0..U+00FF) baked from the same TTF font & baseline!
@@ -166,7 +167,7 @@ def bake_ascii_cells(atlas: bytearray, font_path: str) -> list[float]:
     advances = [0.54] * 96
     tabular_chars = set("0123456789+-")
 
-    for idx in range(96):
+    for idx in range(95):
         ch = chr(32 + idx)
         raw_adv = font.getlength(ch)
         if ch == " ":
@@ -177,6 +178,23 @@ def bake_ascii_cells(atlas: bytearray, font_path: str) -> list[float]:
         else:
             advances[idx] = min(max((raw_adv / float(S)) * QUAD_SCALE + 0.015, 0.24), 1.05)
         _bake_glyph_cell(atlas, font, baseline_y, S, SS, ch, idx, raw_adv)
+
+    # Cell 95 is the missing-glyph box used for unsupported codepoints (> U+00FF, C0/C1 controls).
+    advances[95] = tab_norm
+    scale = 16.0 / float(CELL)
+    cx = 95 & 15
+    cy = 95 >> 4
+    for ly in range(CELL):
+        py = (ly + 0.5) * scale
+        for lx in range(CELL):
+            px = (lx + 0.5) * scale
+            sd = ring(sd_box(px, py, 8.0, 8.0, 3.8, 5.2, 0.25), 0.65)
+            u8 = sdf_to_u8(sd, 1.6)
+            off = ((cy * CELL + ly) * ATLAS_W + (cx * CELL + lx)) * 4
+            atlas[off] = u8
+            atlas[off + 1] = u8
+            atlas[off + 2] = u8
+            atlas[off + 3] = u8
 
     for cp in range(0xA0, 0x100):
         if cp == 0xA0:  # NBSP stays empty like ASCII space

@@ -2,6 +2,7 @@ from std.memory import OpaquePointer
 from std.utils import StaticTuple
 from std.ffi import external_call
 from std.testing import assert_almost_equal, assert_equal, assert_true, TestSuite
+from ui.atlas import ui_text_cell
 from ui.ui import (
     UI_KIND_RECT_SDF, UI_KIND_GLYPH_MTSDF, UI_KIND_VIEWPORT_HOLE,
     UI_KIND_LINE_SDF, UI_KIND_IMAGE_TEX, UI_FLAG_CLIP_ACTIVE,
@@ -292,17 +293,23 @@ def test_utf8_text_measure_and_quads() raises:
     assert_almost_equal(prims[1].x0, Float32(6.2), atol=1e-4)  # One advance after the two bytes of the first sign
     assert_almost_equal(prims[19].x0, Float32(136.4), atol=1e-3)
 
-    # A no-break space, the euro sign and a letter cut in half: one advance each, and a box for what has no glyph
-    var odd = [UInt8(0xC2), UInt8(0xA0), UInt8(0xE2), UInt8(0x82), UInt8(0xAC), UInt8(0x41), UInt8(0xC3)]
+    # A no-break space, U+0100, the euro sign and a letter cut in half: one advance each, and cell 95 for missing glyphs
+    assert_equal(ui_text_cell(32), UInt32(0))
+    assert_equal(ui_text_cell(0x0A), UInt32(95))
+    assert_equal(ui_text_cell(0x7F), UInt32(95))
+    assert_equal(ui_text_cell(0xFF), UInt32(0xFF))
+    assert_equal(ui_text_cell(0x100), UInt32(95))
+    var odd = [UInt8(0xC2), UInt8(0xA0), UInt8(0xC4), UInt8(0x80), UInt8(0xE2), UInt8(0x82), UInt8(0xAC), UInt8(0x41), UInt8(0xC3)]
     var odd_p = Pointer[UInt8, ImmAnyOrigin](unsafe_from_address=Int(odd.unsafe_ptr()))
     count = 0
-    assert_equal(ui_emit_text_bytes(pp, count, 64, 0.0, 0.0, odd_p, 7, 10.0, white, 0.0, 0.0, 800.0, 100.0), 3)
+    assert_equal(ui_emit_text_bytes(pp, count, 64, 0.0, 0.0, odd_p, 9, 10.0, white, 0.0, 0.0, 800.0, 100.0), 4)
     assert_equal(prims[0].glyph_or_tex_id, UInt32(95))
-    assert_equal(prims[1].glyph_or_tex_id, UInt32(33))
-    assert_equal(prims[2].glyph_or_tex_id, UInt32(95))
-    assert_almost_equal(ui_measure_bytes_px(odd_p, 7, 10.0), Float32(24.8), atol=1e-3)
+    assert_equal(prims[1].glyph_or_tex_id, UInt32(95))
+    assert_equal(prims[2].glyph_or_tex_id, UInt32(33))
+    assert_equal(prims[3].glyph_or_tex_id, UInt32(95))
+    assert_almost_equal(ui_measure_bytes_px(odd_p, 9, 10.0), Float32(31.0), atol=1e-3)
 
-    # A baked font only has advances for ASCII
+    # A baked font stores ASCII advances in 0..94 and the missing-glyph box advance in 95
     var advances = List[Float32](capacity=96)
     for i in range(96):
         advances.append(Float32(0.2) + Float32(i) * Float32(0.01))
@@ -312,6 +319,10 @@ def test_utf8_text_measure_and_quads() raises:
     assert_almost_equal(m.advance_norm(0xE1), m.advance_norm(97), atol=1e-6)
     assert_almost_equal(m.advance_norm(0xD1), m.advance_norm(78), atol=1e-6)
     assert_almost_equal(m.advance_norm(0xBF), m.advance_norm(63), atol=1e-6)
+    assert_almost_equal(m.advance_norm(0x100), advances[95], atol=1e-5)
+    assert_almost_equal(m.advance_norm(0xFFFD), advances[95], atol=1e-5)
+    assert_almost_equal(m.advance_norm(0x7F), advances[95], atol=1e-5)
+    assert_almost_equal(m.advance_norm(0x0A), advances[95], atol=1e-5)
     _ = prims[0]
     _ = odd[0]
     _ = advances[0]
