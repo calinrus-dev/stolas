@@ -520,6 +520,92 @@ static void win_work_fn_recursive(uint32_t begin, uint32_t end, uint32_t wid, vo
 }
 #endif
 
+#if defined(_WIN32)
+typedef volatile LONG TestCounter;
+#define COUNTER_INC(p) ((void)InterlockedIncrement(p))
+#define COUNTER_GET(p) ((uint32_t)InterlockedCompareExchange((p), 0, 0))
+#define TEST_YIELD()   Sleep(0)
+#else
+typedef _Atomic uint32_t TestCounter;
+#define COUNTER_INC(p) ((void)atomic_fetch_add((p), 1u))
+#define COUNTER_GET(p) atomic_load(p)
+#define TEST_YIELD()   ((void)usleep(0))
+#endif
+
+#define WAKE_ITEMS 257u
+
+typedef struct WakeCtx {
+    TestCounter hits[WAKE_ITEMS];
+    TestCounter arrived;
+    TestCounter bad_wid;
+    TestCounter woken;
+    uint32_t    threads;
+} WakeCtx;
+
+static void wake_work_fn(uint32_t begin, uint32_t end, uint32_t wid, void* ctx_p) {
+    WakeCtx* c = (WakeCtx*)ctx_p;
+    if (wid >= c->threads) COUNTER_INC(&c->bad_wid);
+    for (uint32_t i = begin; i < end; ++i) COUNTER_INC(&c->hits[i]);
+}
+
+static void wake_job_fn(void* ctx_p, uint32_t begin, uint32_t end, uint32_t wid) {
+    wake_work_fn(begin, end, wid, ctx_p);
+}
+
+/* Holds every thread of the dispatch in its callback while the caller checks parked flags.
+   This detects unused workers whose generation advances, not extra signals on unchanged slots. */
+static void wake_barrier_fn(uint32_t begin, uint32_t end, uint32_t wid, void* ctx_p) {
+    WakeCtx* c = (WakeCtx*)ctx_p;
+    wake_work_fn(begin, end, wid, ctx_p);
+    COUNTER_INC(&c->arrived);
+    while (COUNTER_GET(&c->arrived) < c->threads) TEST_YIELD();
+    if (wid != 0u) return;
+    const uint32_t idle = stolas_job_pool_thread_count() - c->threads;
+    const uint64_t until = stolas_time_ns() + 2000000ULL;
+    while (stolas_time_ns() < until) {
+        if (stolas_job_pool_sleeping_count() < idle) COUNTER_INC(&c->woken);
+    }
+}
+
+/* Needs a pool of 8 threads. */
+static int test_selective_wake(void) {
+    static const uint32_t requests[8] = { 1u, 2u, 4u, 8u, 3u, 7u, 1u, 8u };
+    static const uint32_t grains[3] = { 0u, 1u, 16u };
+    void* job_ptr = NULL;
+    StolasJobFn job_fn = wake_job_fn;
+    memcpy(&job_ptr, &job_fn, sizeof(job_ptr));
+    if (stolas_job_pool_thread_count() != 8u) return 1;
+    for (uint32_t iter = 0u; iter < 1200u; ++iter) {
+        WakeCtx c;
+        memset(&c, 0, sizeof(c));
+        const uint32_t grain = grains[iter % 3u];
+        if (iter % 5u == 4u) {
+            c.threads = 8u;
+            stolas_job_pool_dispatch(job_ptr, &c, WAKE_ITEMS, grain);
+        } else {
+            c.threads = requests[iter % 8u];
+            stolas_work_pool_dispatch(wake_work_fn, &c, WAKE_ITEMS, grain, c.threads);
+        }
+        if (COUNTER_GET(&c.bad_wid) != 0u) return 2;
+        for (uint32_t i = 0u; i < WAKE_ITEMS; ++i) {
+            if (COUNTER_GET(&c.hits[i]) != 1u) return 3;
+        }
+    }
+    for (uint32_t iter = 0u; iter < 20u; ++iter) {
+        WakeCtx c;
+        memset(&c, 0, sizeof(c));
+        c.threads = (iter % 2u == 0u) ? 2u : 4u;
+        const uint64_t deadline = stolas_time_ns() + 10000000000ULL;
+        while (stolas_job_pool_sleeping_count() != 7u) {
+            if (stolas_time_ns() > deadline) return 4;
+            TEST_YIELD();
+        }
+        stolas_work_pool_dispatch(wake_barrier_fn, &c, c.threads, 1u, c.threads);
+        if (COUNTER_GET(&c.bad_wid) != 0u || COUNTER_GET(&c.woken) != 0u) return 5;
+    }
+    return 0;
+}
+
 int main(void) {
     /* 1. ABI & Key translation */
     if (sizeof(StolasInputEvent) != 16u || sizeof(StolasUIPrimitive) != 64u || sizeof(StolasUIPushGPU) != 32u) {
@@ -699,6 +785,9 @@ int main(void) {
         }
     }
 
+    const int wake_check = test_selective_wake();
+    if (wake_check != 0) { fprintf(stderr, "FAIL: selective worker wake, check %d\n", wake_check); return 1; }
+
 #if defined(__APPLE__)
     /* Verify macOS Cocoa symbols link cleanly without opening a GUI window on CI */
     stolas_macos_set_cursor(NULL, STOLAS_CURSOR_DEFAULT);
@@ -725,6 +814,8 @@ int main(void) {
     (void)InterlockedExchange64(&jctx.sum, 0);
     stolas_work_pool_dispatch(win_work_fn_recursive, &jctx, 64u, 16u, 4u);
     if (InterlockedCompareExchange64(&jctx.sum, 0, 0) == 0) { fprintf(stderr, "FAIL: win32 recursive dispatch\n"); return 1; }
+    const int wake_check = test_selective_wake();
+    if (wake_check != 0) { fprintf(stderr, "FAIL: win32 selective worker wake, check %d\n", wake_check); return 1; }
     const uint32_t thr = stolas_job_pool_thread_count();
     stolas_job_pool_shutdown();
     printf("PASS STOLAS_PAL WIN64 | abi+keys+kgen+cow+dlpack+io+dekker_jobs(threads=%u) OK\n", thr);

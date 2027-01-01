@@ -108,7 +108,7 @@ def main() -> int:
         for spv in sorted((ROOT / "build" / "shaders").glob("*.spv")):
             shutil.copy2(spv, st / "share" / "stolas" / "shaders" / spv.name)
         shutil.copy2(ROOT / "assets" / "ui_atlas.mui", st / "share" / "stolas" / "assets" / "ui_atlas.mui")
-        for lic in ("LICENSE-MIT", "LICENSE-APACHE", "README.md"):
+        for lic in ("LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES.md", "README.md"):
             if (ROOT / lic).exists():
                 shutil.copy2(ROOT / lic, st / lic)
 
