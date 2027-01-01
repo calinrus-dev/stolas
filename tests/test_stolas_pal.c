@@ -567,6 +567,13 @@ static void wake_barrier_fn(uint32_t begin, uint32_t end, uint32_t wid, void* ct
     }
 }
 
+/* With one item per thread, item i belongs to worker i and the caller (worker 0) runs item 0. */
+static void share_job_fn(void* ctx_p, uint32_t begin, uint32_t end, uint32_t wid) {
+    WakeCtx* c = (WakeCtx*)ctx_p;
+    if (begin != wid || end != wid + 1u) COUNTER_INC(&c->bad_wid);
+    wake_work_fn(begin, end, wid, ctx_p);
+}
+
 /* Needs a pool of 8 threads. */
 static int test_selective_wake(void) {
     static const uint32_t requests[8] = { 1u, 2u, 4u, 8u, 3u, 7u, 1u, 8u };
@@ -602,6 +609,18 @@ static int test_selective_wake(void) {
         }
         stolas_work_pool_dispatch(wake_barrier_fn, &c, c.threads, 1u, c.threads);
         if (COUNTER_GET(&c.bad_wid) != 0u || COUNTER_GET(&c.woken) != 0u) return 5;
+    }
+    job_fn = share_job_fn;
+    memcpy(&job_ptr, &job_fn, sizeof(job_ptr));
+    for (uint32_t items = 2u; items <= 4u; items += 2u) {
+        WakeCtx c;
+        memset(&c, 0, sizeof(c));
+        c.threads = items;
+        stolas_job_pool_dispatch(job_ptr, &c, items, 0u);
+        if (COUNTER_GET(&c.bad_wid) != 0u) return 6;
+        for (uint32_t i = 0u; i < items; ++i) {
+            if (COUNTER_GET(&c.hits[i]) != 1u) return 7;
+        }
     }
     return 0;
 }
