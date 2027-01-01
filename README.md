@@ -4,9 +4,9 @@ Stolas provides the C platform code used by [Phoenix](https://github.com/calinru
 
 ## A job pool regression
 
-A small dispatch can leave some workers idle. When the next dispatch uses the full pool, no worker may run a job from an earlier generation. The [regression test](tests/test_stolas_pal.c#L769-L785) alternates 32 and 1,024 items for 600 dispatches, checking the result after each one.
+A small dispatch can leave some workers idle. When the next dispatch uses the full pool, no worker may run a job from an earlier generation. The [regression test](tests/test_stolas_pal.c#L788-L804) alternates 32 and 1,024 items for 600 dispatches, checking the result after each one.
 
-From the repository root, run `pixi run test-pal` with [Pixi](https://pixi.sh/) to exercise the C layer. The [dispatch code](pal/stolas_jobs.c#L271-L332) shows where the mutex and the generation barrier are used.
+From the repository root, run `pixi run test-pal` with [Pixi](https://pixi.sh/) to exercise the C layer. The [dispatch code](pal/stolas_jobs.c#L271-L330) shows where the mutex and the generation barrier are used.
 
 ## What Stolas Provides
 

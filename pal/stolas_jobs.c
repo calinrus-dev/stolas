@@ -274,10 +274,8 @@ static void job_pool_dispatch_impl(
     uint32_t target_threads = (requested_threads == 0u || requested_threads > max_total)
         ? max_total
         : requested_threads;
-    if (grain_size > 0u) {
-        uint32_t max_useful = (item_count + grain_size - 1u) / grain_size;
-        if (target_threads > max_useful) target_threads = max_useful;
-    }
+    const uint32_t max_useful = grain_size > 0u ? (item_count + grain_size - 1u) / grain_size : item_count;
+    if (target_threads > max_useful) target_threads = max_useful;
 
     if (target_threads <= 1u || avail_bg == 0u) {
         pthread_mutex_unlock(&g_job_pool.dispatch_mu);
@@ -638,10 +636,8 @@ static void job_pool_dispatch_impl(
     uint32_t target_threads = (requested_threads == 0u || requested_threads > max_total)
         ? max_total
         : requested_threads;
-    if (grain_size > 0u) {
-        const uint32_t max_useful = (item_count + grain_size - 1u) / grain_size;
-        if (target_threads > max_useful) target_threads = max_useful;
-    }
+    const uint32_t max_useful = grain_size > 0u ? (item_count + grain_size - 1u) / grain_size : item_count;
+    if (target_threads > max_useful) target_threads = max_useful;
 
     if (target_threads <= 1u || avail_bg == 0u) {
         LeaveCriticalSection(&g_job_pool.dispatch_mu);
