@@ -6,6 +6,7 @@
 #include "stolas_xcb.c"
 
 #include <stdio.h>
+#include <time.h>
 
 typedef struct Seen {
     float    dx, dy;
@@ -301,6 +302,35 @@ static void test_text(void) {
     stolas_xcb_window_destroy(&w);
 }
 
+static void test_repeat(void) {
+    enum { KEY_A = 38 };
+    open_window(1);
+    g_mode = "repeat";
+    press(KEY_A, 1u);
+    sync_with(g_peer);
+    uint32_t downs = 0u, ups = 0u;
+    const struct timespec wait = { 0, 50000000L }; /* 50 ms */
+    for (int step = 0; step < 24 && downs < 2u; ++step) {
+        StolasInputEvent ev[64];
+        nanosleep(&wait, NULL);
+        sync_with(w.conn);
+        const uint32_t n = stolas_xcb_drain_events(&w, ev, 64u, NULL, NULL);
+        for (uint32_t i = 0u; i < n; ++i) {
+            downs += ev[i].kind == STOLAS_EVENT_KEY;
+            ups   += ev[i].kind == STOLAS_EVENT_KEY_UP;
+        }
+    }
+    CHECK(downs >= 2u && ups == 0u);
+    press(KEY_A, 0u);
+    sync_with(g_peer);
+    sync_with(w.conn);
+    StolasInputEvent ev[64];
+    const uint32_t n = stolas_xcb_drain_events(&w, ev, 64u, NULL, NULL);
+    for (uint32_t i = 0u; i < n; ++i) ups += ev[i].kind == STOLAS_EVENT_KEY_UP;
+    CHECK(ups == 1u);
+    stolas_xcb_window_destroy(&w);
+}
+
 int main(int argc, char** argv) {
     if (argc != 2) { fprintf(stderr, "usage: %s DISPLAY\n", argv[0]); return 2; }
     (void)setenv("DISPLAY", argv[1], 1);
@@ -319,6 +349,7 @@ int main(int argc, char** argv) {
     test_capture(1);
     test_capture(0);
     test_text();
+    test_repeat();
     test_fullscreen(); /* Last, because it leaves the peer as the window manager */
     fn_disconnect(g_peer);
     dlclose(lib);

@@ -69,8 +69,10 @@ typedef struct xcb_query_pointer_reply_t {
 #define XKB_USE_EXTENSION     0u
 #define XKB_SELECT_EVENTS     1u
 #define XKB_GET_MAP           8u
+#define XKB_PER_CLIENT_FLAGS  21u
 #define XKB_USE_CORE_KBD      0x0100u
 #define XKB_TYPES_AND_SYMS    3u
+#define XKB_PCF_DETECTABLE_REPEAT 1u
 
 /* StolasXcbCapture.raw_holds */
 #define XCB_RAW_POSITIONS 0u
@@ -175,6 +177,10 @@ static void xkb_init(StolasXcbWindow* w) {
             XKB_TYPES_AND_SYMS | (XKB_TYPES_AND_SYMS << 16)
         };
         (void)xcb_ext_request(w, &g_xkb, XKB_SELECT_EVENTS, select, sizeof(select), 1u);
+        uint32_t flags[7] = {
+            0u, XKB_USE_CORE_KBD, XKB_PCF_DETECTABLE_REPEAT, XKB_PCF_DETECTABLE_REPEAT, 0u, 0u, 0u
+        };
+        free(xcb_ext_ask(w, &g_xkb, XKB_PER_CLIENT_FLAGS, flags, sizeof(flags)));
         w->keyboard.xkb_event = ext[10] /* first_event */;
         w->keyboard.stale     = 1u;
     }
