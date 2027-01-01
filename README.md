@@ -4,9 +4,9 @@ Stolas provides the C platform code used by [Phoenix](https://github.com/calinru
 
 ## A job pool regression
 
-A small dispatch can leave some workers idle. When the next dispatch uses the full pool, every worker needs to agree on which generation is running. The [regression test](tests/test_stolas_pal.c#L684-L700) alternates 32 and 1,024 items for 600 dispatches, checking the result after each one.
+A small dispatch can leave some workers idle. When the next dispatch uses the full pool, no worker may run a job from an earlier generation. The [regression test](tests/test_stolas_pal.c#L769-L785) alternates 32 and 1,024 items for 600 dispatches, checking the result after each one.
 
-From the repository root, run `pixi run test-pal` with [Pixi](https://pixi.sh/) to exercise the C layer. The [dispatch code](pal/stolas_jobs.c#L256-L322) shows where the mutex and the generation barrier are used.
+From the repository root, run `pixi run test-pal` with [Pixi](https://pixi.sh/) to exercise the C layer. The [dispatch code](pal/stolas_jobs.c#L271-L332) shows where the mutex and the generation barrier are used.
 
 ## What Stolas Provides
 
@@ -14,7 +14,7 @@ From the repository root, run `pixi run test-pal` with [Pixi](https://pixi.sh/) 
 | :--- | :--- | :---: | :--- |
 | **C11 ABI & DLPack v1.0** | [`pal/stolas_abi.h`](pal/stolas_abi.h) | C11 | Fixed-width `<stdint.h>` ABI (`StolasInputEvent` `16 B`, `StolasUIPrimitive` `64 B`, `StolasUIPushGPU` `32 B`), normalized keys/modifiers/cursors, 4-arg & 5-arg job callbacks, official DLPack v1.0 C structs (`kDLCPU`, `kDLCUDA`, `kDLVulkan`). |
 | **OS, CoW Buffers, DLPack & Async Queues** | [`pal/stolas_os.h`](pal/stolas_os.h), [`pal/stolas_os.c`](pal/stolas_os.c) | C11 | 64B+ aligned alloc, monotonic clock/RSS, atomic refcounted CoW buffers, zero-copy DLPack v1.0 export, safe `mmap`/pipe reader, 4 MiB chunked & streaming writers, stage threads, bounded MPMC ring queue, async-signal-safe pipe reader (POSIX + Win32). |
-| **Job pool** | [`pal/stolas_jobs.h`](pal/stolas_jobs.h), [`pal/stolas_jobs.c`](pal/stolas_jobs.c) | C11 | Persistent workers and a participating caller. A mutex serializes dispatch. Each worker synchronizes at a generation barrier. |
+| **Job pool** | [`pal/stolas_jobs.h`](pal/stolas_jobs.h), [`pal/stolas_jobs.c`](pal/stolas_jobs.c) | C11 | Persistent workers and a participating caller. A mutex serializes dispatch. A dispatch wakes and waits for only the workers it uses. |
 | **Native Windowing & Input** | [`pal/stolas_wayland.h`](pal/stolas_wayland.h), [`pal/stolas_xcb.h`](pal/stolas_xcb.h), [`pal/stolas_macos.h`](pal/stolas_macos.h), [`pal/stolas_macos.m`](pal/stolas_macos.m), [`pal/stolas_keys.h`](pal/stolas_keys.h), [`pal/stolas_xkbcommon.h`](pal/stolas_xkbcommon.h), [`pal/stolas_pointer.h`](pal/stolas_pointer.h) | C11 / ObjC ARC | Linux runtime `dlopen` Wayland (`wl_display`, `xdg_wm_base`, `wp_cursor_shape_manager_v1`, blocking `epoll` wait) + XCB fallback + unified evdev key/modifier mapping + focus loss events; macOS native Cocoa `NSWindow` + `CAMetalLayer` + Retina HiDPI + `NSCursor` + idle wait with `NSDate distantFuture` + cancellable close requests. All three report ASCII and Latin-1 text by the keyboard layout of the user, dead keys included, and have pointer capture, which hides the cursor and reports relative motion, and fullscreen. |
 | **Gamepads** | [`pal/stolas_gamepad.h`](pal/stolas_gamepad.h), [`pal/stolas_gamepad.c`](pal/stolas_gamepad.c) | C11 | Linux evdev and Windows XInput polling into normalized button, axis and connection events. Changes that do not fit in the caller's buffer come first in the next poll. `X` is the left face button and `Y` the top one on Xbox, PlayStation and Nintendo pads. |
 | **TLSF GPU VRAM Sub-Allocator** | [`pal/stolas_vk_alloc.h`](pal/stolas_vk_alloc.h), [`pal/stolas_vk_alloc.c`](pal/stolas_vk_alloc.c) | C11 | Pure C11 Two-Level Segregated Fit sub-allocator separating linear device, linear host, optimal image, and transient aliased pools (`0` C++ / VMA deps, verified `0` leaks over 50 churn cycles). |
@@ -56,4 +56,4 @@ mojo run -I deps/stolas/src -I src my_app.mojo
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — ABI contracts, memory & threading model, TLSF pools, and SDF UI pipeline.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) & [`AGENTS.md`](AGENTS.md) — Maintainer rules and testing gates.
 
-Dual-licensed under either **MIT** ([`LICENSE-MIT`](LICENSE-MIT)) or **Apache-2.0** ([`LICENSE-APACHE`](LICENSE-APACHE)), at your option.
+Dual-licensed under either **MIT** ([`LICENSE-MIT`](LICENSE-MIT)) or **Apache-2.0** ([`LICENSE-APACHE`](LICENSE-APACHE)), at your option. The glyphs of the baked atlas come from Fira Sans Medium, under the SIL Open Font License 1.1 ([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)).
